@@ -62,6 +62,24 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .rf .bars i.on { background: var(--rf-c, var(--m-green)); }
 .rf b { color: var(--ink); font-variant-numeric: tabular-nums; font-size: 15px; }
 .rf .sub { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+/* 녹음 */
+.recrow { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.recbtn { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: var(--bg);
+  border-radius: 99px; padding: 6px 14px 6px 11px; font-size: 13px; font-weight: 600; }
+.recbtn i { width: 10px; height: 10px; border-radius: 50%; background: var(--m-red); }
+.recbtn:disabled { opacity: .4; cursor: default; }
+.recbtn.on { background: var(--m-red); border-color: var(--m-red); color: #fff; }
+.recbtn.on i { background: #fff; border-radius: 2px; }
+.recrow .live { color: var(--m-red); font-weight: 600; font-variant-numeric: tabular-nums; }
+.recrow .live::before { content: "● "; animation: blink 1s infinite; }
+.reclist { margin-top: 8px; }
+.reclist:empty { display: none; }
+.recitem { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.recitem .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recitem .meta { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.recitem a, .recitem button { flex: none; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 4px 10px;
+  font-size: 12px; font-weight: 600; color: var(--ink); text-decoration: none; }
+.recitem a.saved { color: var(--muted); }
 .opts { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; }
 .sw { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; user-select: none; }
 .sw input { appearance: none; -webkit-appearance: none; width: 34px; height: 20px; border-radius: 99px; background: var(--m-off);
@@ -156,6 +174,11 @@ input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transpare
       <label class="sw"><input type="checkbox" id="optMono">모노 강제 <span class="tiny">(약한 신호 잡음 감소)</span></label>
       <label class="sw"><input type="checkbox" id="optKa">화면 꺼져도 재생 유지</label>
     </div>
+    <div class="recrow">
+      <button class="recbtn" id="recBtn" disabled><i></i><span id="recTxt">녹음</span></button>
+      <span id="recInfo"></span>
+    </div>
+    <div class="reclist" id="recList"></div>
     <div class="banner" id="banner"><span id="bannerText"></span><button id="bannerBtn">따라가기</button></div>
   </section>
 
@@ -314,6 +337,8 @@ function levelInit() {
       split.connect(an, ch); an.connect(sink);
       lv.an.push(an);
     }
+    // 녹음용 출력: 재연결/튜너 전환으로 WebRTC 스트림이 바뀌어도 이 스트림은 그대로라 한 파일로 이어진다
+    lv.rec = ctx.createMediaStreamDestination ? ctx.createMediaStreamDestination() : null;
     lv.ctx = ctx; lv.split = split; lv.buf = new Float32Array(2048);
     if (lv.stream) levelAttach(lv.stream);
   } catch (_) { lv.ctx = null; }
@@ -325,6 +350,7 @@ function levelAttach(stream) {
   try {
     lv.src = lv.ctx.createMediaStreamSource(stream);
     lv.src.connect(lv.split);
+    if (lv.rec) lv.src.connect(lv.rec);
     if (lv.ctx.state === "suspended") lv.ctx.resume().catch(() => {});
   } catch (_) { lv.src = null; }
 }
@@ -352,11 +378,14 @@ function play(khz, force) {
   if (!force && S.want && S.selKhz === khz && S.pc) return;
   if (khz !== S.selKhz) { S.rfHist = []; meterReset(); }   // 수신 품질 기록·최대 레벨은 주파수별
   teardown();
+  const newKhz = khz !== S.selKhz;
   S.selKhz = khz; S.want = true; S.retry = 0;
+  if (rec.mr && newKhz) { recStop(); recStart(); }   // 다른 방송으로 바꾸면 파일을 나눈다
   renderHead(); renderStations();
   connect();
 }
 function stop() {
+  recStop();
   S.want = false; teardown(); keepAlive(false);
   setStatus("idle", "정지"); renderHead(); renderStations();
 }
@@ -456,11 +485,12 @@ function lost(reason) {
   S.retryTimer = setTimeout(() => {
     if (!S.want) return;
     if (S.tuner.path && S.tuner.path !== myPath()) { tunerTaken(S.tuner); return; }
-    if (++S.retry > 5) { S.want = false; setStatus("err", `${reason} — 다시 눌러 재생`); renderHead(); renderStations(); return; }
+    if (++S.retry > 5) { recStop(); S.want = false; setStatus("err", `${reason} — 다시 눌러 재생`); renderHead(); renderStations(); return; }
     connect();
   }, 2500);
 }
 function tunerTaken(t) {
+  recStop();
   S.want = false; teardown(); keepAlive(false); renderHead(); renderStations();
   setStatus("idle", "정지됨");
   showBanner(`다른 청취자가 튜너를 ${fmtMHz(t.khz)} MHz${modeName(t.mono)} (${stationName(t.khz)})로 바꿨습니다.`, t);
@@ -482,6 +512,85 @@ function mediaSession() {
   navigator.mediaSession.setActionHandler("pause", stop);
   navigator.mediaSession.setActionHandler("stop", stop);
 }
+
+/* ---------------- 녹음 (브라우저 MediaRecorder, 서버 부하 없음) ----------------
+   Web Audio 의 녹음용 출력(lv.rec)을 녹음하므로 재연결돼도 한 파일. 방송을 바꾸면 파일을 나눈다.
+   Chrome/Android = WebM(Opus), iOS Safari = MP4(AAC). 파일은 이 페이지 메모리에 있다가 '저장'으로 내려받는다. */
+const rec = { mr: null, chunks: [], bytes: 0, khz: null, start: 0, ext: "webm" };
+const recs = [];   // { name, url, size, dur, saved }
+function recMime() {
+  if (!window.MediaRecorder) return null;
+  for (const [m, ext] of [["audio/webm;codecs=opus", "webm"], ["audio/mp4", "m4a"], ["audio/ogg;codecs=opus", "ogg"], ["audio/webm", "webm"]])
+    if (!MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(m)) return { m, ext };
+  return { m: "", ext: "webm" };
+}
+const pad2 = n => String(n).padStart(2, "0");
+function fmtDur(ms) { const t = Math.floor(ms / 1000); return `${Math.floor(t / 3600)}:${pad2(Math.floor(t / 60) % 60)}:${pad2(t % 60)}`; }
+function fmtSize(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB"; }
+function recName(khz, t, ext) {
+  const d = new Date(t);
+  const ts = `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
+  return `${stationName(khz)}_${fmtMHz(khz)}MHz_${ts}.${ext}`.replace(/[\\/:*?"<>|\s]+/g, "_");
+}
+function recStart() {
+  if (rec.mr || !S.want) return;
+  levelInit();
+  const stream = lv.rec ? lv.rec.stream : audio.srcObject;   // Web Audio 가 없으면 WebRTC 스트림을 직접 (재연결 시 끊김)
+  const mt = recMime();
+  if (!stream || !mt) { $("recInfo").textContent = "이 브라우저는 녹음을 지원하지 않습니다"; return; }
+  let mr;
+  try { mr = new MediaRecorder(stream, mt.m ? { mimeType: mt.m, audioBitsPerSecond: 128000 } : { audioBitsPerSecond: 128000 }); }
+  catch (err) { $("recInfo").textContent = "녹음 시작 실패: " + err.message; return; }
+  const job = { chunks: [], bytes: 0, khz: S.selKhz, start: Date.now(), ext: mt.ext, type: mr.mimeType || mt.m || "audio/webm" };
+  mr.ondataavailable = e => { if (e.data && e.data.size) { job.chunks.push(e.data); job.bytes += e.data.size; if (rec.mr === mr) rec.bytes = job.bytes; } };
+  mr.onstop = () => {
+    if (!job.bytes) return;
+    const blob = new Blob(job.chunks, { type: job.type.split(";")[0] });
+    recs.unshift({ name: recName(job.khz, job.start, job.ext), url: URL.createObjectURL(blob), size: blob.size, dur: Date.now() - job.start, saved: false });
+    job.chunks = [];
+    renderRecs();
+  };
+  mr.start(1000);
+  Object.assign(rec, { mr, khz: job.khz, start: job.start, bytes: 0, ext: job.ext });
+  if (lv.ctx && lv.ctx.state !== "running") lv.ctx.resume().catch(() => {});
+  recUi();
+}
+function recStop() {
+  if (!rec.mr) return;
+  const mr = rec.mr; rec.mr = null;
+  try { if (mr.state !== "inactive") mr.stop(); } catch (_) {}
+  recUi();
+}
+function recUi() {
+  const on = !!rec.mr, btn = $("recBtn");
+  btn.disabled = !on && !S.want;
+  btn.classList.toggle("on", on);
+  $("recTxt").textContent = on ? "녹음 중지" : "녹음";
+  const info = $("recInfo");
+  if (on) { info.className = "live"; info.textContent = `${fmtDur(Date.now() - rec.start)} · ${fmtSize(rec.bytes)}`; }
+  else if (info.className === "live") { info.className = ""; info.textContent = ""; }
+}
+function renderRecs() {
+  const box = $("recList"); box.textContent = "";
+  for (const r of recs) {
+    const row = document.createElement("div"); row.className = "recitem";
+    const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = r.name; nm.title = r.name;
+    const meta = document.createElement("span"); meta.className = "meta"; meta.textContent = `${fmtDur(r.dur)} · ${fmtSize(r.size)}`;
+    const a = document.createElement("a"); a.href = r.url; a.download = r.name; a.textContent = r.saved ? "저장됨" : "저장";
+    if (r.saved) a.className = "saved";
+    a.onclick = () => { r.saved = true; setTimeout(renderRecs, 0); };
+    const del = document.createElement("button"); del.textContent = "삭제";
+    del.onclick = () => {
+      if (!r.saved && !confirm(`저장하지 않은 녹음입니다. 삭제할까요?\n${r.name}`)) return;
+      URL.revokeObjectURL(r.url); recs.splice(recs.indexOf(r), 1); renderRecs();
+    };
+    row.append(nm, meta, a, del); box.append(row);
+  }
+}
+$("recBtn").onclick = () => rec.mr ? recStop() : recStart();
+setInterval(recUi, 500);
+// 녹음 중이거나 저장 안 한 녹음이 있으면 페이지를 닫기 전에 확인
+addEventListener("beforeunload", e => { if (rec.mr || recs.some(r => !r.saved)) { e.preventDefault(); e.returnValue = ""; } });
 
 /* ---------------- 스테레오 레벨미터 (디지털 피크 미터 스타일) ----------------
    - 막대: 밝은 부분 = RMS(300 ms 평균), 흐린 부분 = 피크 (순간 상승, 초당 12 dB 하강 — IEC 60268-18 디지털 PPM 근사)
