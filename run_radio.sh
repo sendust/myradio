@@ -1,7 +1,7 @@
 #!/bin/bash
 # mediamtx runOnDemand 로 실행됨:  run_radio.sh <kHz> <mtx_path> [m]
 #   경로 fm_107700 = 스테레오, fm_107700m = 강제 모노(스테레오 복조 끔: 약한 신호에서 잡음 감소)
-# rtl-sdr → ngsoftfm(스테레오 복조) → levelmeter.py → ffmpeg(Opus) → mediamtx
+# rtl-sdr → ngsoftfm(스테레오 복조) → ffmpeg(Opus) → mediamtx   (레벨미터는 브라우저에서 계산)
 set -u
 KHZ="$1"
 MTX_PATH="$2"
@@ -61,7 +61,6 @@ log "시작: $((KHZ/1000)).$(( (KHZ%1000)/100 )) MHz ($MODE) → $MTX_PATH"
 
 "$DIR/bin/ngsoftfm" -t rtlsdr -c "freq=$((KHZ*1000)),srate=$SRATE,gain=$GAIN" -r 48000 -b 0.2 "${SFM_OPT[@]}" -R - \
         2> >(python3 "$DIR/sfmstat.py" "$KHZ" "$RUN/softfm.log") \
-  | python3 "$DIR/levelmeter.py" "$KHZ" "$CH" "$MONO" \
   | ffmpeg -hide_banner -nostats -loglevel warning \
         -probesize 32 -analyzeduration 0 -fflags nobuffer \
         -f s16le -ar 48000 -ac "$CH" -i - \

@@ -2,7 +2,7 @@
 """myradio 백엔드 — 표준 라이브러리만 사용.
 
   GET  /                       프런트엔드 (web/index.html)
-  GET  /api/events[?sys=0]     SSE: hello / sys(1초) / nics / level(20Hz) / rf / tuner / stations
+  GET  /api/events[?sys=0]     SSE: hello / sys(1초) / nics / rf / tuner / stations
                                sys=0 이면 서버 상태(sys, nics)는 보내지 않음
   GET  /api/history            최근 5분 시스템 샘플
   GET  /api/stations           방송국 목록
@@ -185,12 +185,12 @@ def metrics_loop():
         hub.publish("sys", sample)
 
 
-# ---------------------------------------------------------------- 오디오 레벨 (UDP)
+# ---------------------------------------------------------------- 수신 품질 (UDP)
 last_rf = {"at": 0.0, "data": None}   # 최근 수신 품질 (sfmstat.py, 0.5초 간격)
 
 
-def level_loop():
-    """levelmeter.py(오디오 레벨, 20Hz)와 sfmstat.py(수신 품질, 2Hz)가 보내는 UDP 를 SSE 로 중계."""
+def rf_loop():
+    """sfmstat.py 가 보내는 수신 품질(UDP, 2Hz)을 SSE 로 중계. (오디오 레벨미터는 브라우저에서 계산)"""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind(("127.0.0.1", LEVEL_PORT))
     while True:
@@ -199,8 +199,6 @@ def level_loop():
         if text.startswith('{"rf"'):
             last_rf["at"], last_rf["data"] = time.time(), text
             hub.publish("rf", text)
-        else:
-            hub.publish("level", text)
 
 
 # ---------------------------------------------------------------- 튜너 상태
@@ -442,7 +440,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     global nics_state
     nics_state = read_nics()
-    for fn in (metrics_loop, level_loop, tuner_loop, nics_loop):
+    for fn in (metrics_loop, rf_loop, tuner_loop, nics_loop):
         threading.Thread(target=fn, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True

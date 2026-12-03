@@ -14,16 +14,16 @@ RTL-SDR 동글 하나로 만드는 개인 인터넷 FM 라디오. 모바일 웹�
 
 ```
 브라우저 ──WebRTC(WHEP :8889)──▶ mediamtx ── 경로 fm_<kHz>[m] 요청 시 run_radio.sh 실행
-  run_radio.sh: rtl-sdr → ngsoftfm(288 kS/s, 스테레오 복조) → levelmeter.py → ffmpeg(Opus) → RTSP → mediamtx
+  run_radio.sh: rtl-sdr → ngsoftfm(288 kS/s, 스테레오 복조) → ffmpeg(Opus) → RTSP → mediamtx
                               └ stderr → sfmstat.py (수신 품질)
-  levelmeter.py / sfmstat.py ──UDP :9101──▶ server.py(:8080) ──SSE──▶ 브라우저
+  sfmstat.py ──UDP :9101──▶ server.py(:8080) ──SSE──▶ 브라우저
+  레벨미터: 브라우저가 받은 오디오를 Web Audio(AnalyserNode)로 직접 측정 — 서버 부하 없음
 ```
 
 | 파일 | 역할 |
 |---|---|
 | `mediamtx.yml` | mediamtx 설정. `fm_107700` = 107.7 MHz 스테레오, `fm_107700m` = 강제 모노 |
 | `run_radio.sh` | 수신 파이프라인. 동글이 하나라 다른 경로가 요청되면 튜너를 넘겨줌 |
-| `levelmeter.py` | 오디오를 그대로 통과시키며 L/R peak·RMS 를 20 Hz 로 전송 |
 | `sfmstat.py` | ngsoftfm 통계에서 MPX SNR·파일럿을 2 Hz 로 전송, 이벤트 줄만 로그 |
 | `server.py` | 백엔드(표준 라이브러리만): 웹, 방송국 API, SSE, 시스템 지표 |
 | `web/index.html` | 모바일 프런트엔드 |
@@ -34,7 +34,7 @@ RTL-SDR 동글 하나로 만드는 개인 인터넷 FM 라디오. 모바일 웹�
 
 ```sh
 sudo apt install -y rtl-sdr librtlsdr-dev libusb-1.0-0-dev ffmpeg cmake make g++ \
-                    libasound2-dev libboost-dev python3-numpy
+                    libasound2-dev libboost-dev
 # DVB 드라이버가 동글을 잡지 않게
 printf 'blacklist dvb_usb_rtl28xxu\nblacklist rtl2832\nblacklist rtl2830\n' | sudo tee /etc/modprobe.d/blacklist-rtl.conf
 

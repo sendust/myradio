@@ -52,9 +52,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .playbtn:disabled { opacity: .4; }
 
 .meter { margin-top: 14px; }
-.meter canvas { width: 100%; height: 46px; display: block; }
-.scale { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: 2px;
-  font-variant-numeric: tabular-nums; padding-left: 14px; }
+.meter canvas { width: 100%; height: 64px; display: block; cursor: pointer; }
 
 .rf { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--muted); }
 .rf .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; flex: none; }
@@ -147,8 +145,7 @@ input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transpare
       </button>
     </div>
     <div class="meter">
-      <canvas id="meter"></canvas>
-      <div class="scale"><span>-60</span><span>-48</span><span>-36</span><span>-24</span><span>-18</span><span>-12</span><span>-6</span><span>0 dB</span></div>
+      <canvas id="meter" title="누르면 최대값/클립 표시 초기화"></canvas>
     </div>
     <div class="rf" id="rf" title="수신 품질: 복조된 MPX 의 빈 대역(72~98 kHz) 잡음이 최대 편이보다 몇 dB 낮은지. 높을수록 깨끗합니다.">
       <span class="bars" id="rfBars"><i></i><i></i><i></i><i></i><i></i></span>
@@ -213,7 +210,6 @@ const S = {
   selKhz: null,       // 화면에 선택된 주파수
   want: false,        // 사용자가 재생을 원하는 상태
   pc: null, session: null, retry: 0, retryTimer: null,
-  level: { peak: [-90, -90], rms: [-90, -90], at: 0 },
   hist: [], win: 60, editing: false,
   mono: false,        // 모노 강제 (서버에서 스테레오 복조를 끔)
   ka: false,          // 화면 꺼져도 재생 유지 (무음 영상 루프)
@@ -298,13 +294,63 @@ $("manualForm").onsubmit = e => {
 const audio = $("audio");
 function unlockAudio() { // iOS: 사용자 터치 안에서 한 번 play() 해 두어야 이후 자동 재생 가능
   try { audio.muted = false; const p = audio.play(); if (p) p.catch(() => {}); } catch (_) {}
+  levelInit();   // AudioContext 도 사용자 터치 안에서 만들어야 한다
+}
+
+/* 레벨미터: 브라우저가 받은 오디오를 Web Audio 로 직접 측정 (서버 부하 없음).
+   소리는 <audio> 로 나가고, 여기서는 분석만 한다 (출력은 gain 0 으로 연결 — 노드가 확실히 처리되도록). */
+const lv = { ctx: null, an: [], buf: null, src: null, stream: null };
+function levelInit() {
+  if (lv.ctx) { if (lv.ctx.state === "suspended") lv.ctx.resume().catch(() => {}); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  try {
+    const ctx = new AC();
+    const split = ctx.createChannelSplitter(2), sink = ctx.createGain();
+    sink.gain.value = 0; sink.connect(ctx.destination);
+    for (let ch = 0; ch < 2; ch++) {
+      const an = ctx.createAnalyser();
+      an.fftSize = 2048;             // 48 kHz 에서 약 43 ms 창 — 화면 갱신 사이의 피크를 놓치지 않음
+      split.connect(an, ch); an.connect(sink);
+      lv.an.push(an);
+    }
+    lv.ctx = ctx; lv.split = split; lv.buf = new Float32Array(2048);
+    if (lv.stream) levelAttach(lv.stream);
+  } catch (_) { lv.ctx = null; }
+}
+function levelAttach(stream) {
+  lv.stream = stream;
+  if (lv.src) { try { lv.src.disconnect(); } catch (_) {} lv.src = null; }
+  if (!lv.ctx || !stream || !stream.getAudioTracks().length) return;
+  try {
+    lv.src = lv.ctx.createMediaStreamSource(stream);
+    lv.src.connect(lv.split);
+    if (lv.ctx.state === "suspended") lv.ctx.resume().catch(() => {});
+  } catch (_) { lv.src = null; }
+}
+function levelDetach() {
+  if (lv.src) { try { lv.src.disconnect(); } catch (_) {} lv.src = null; }
+  lv.stream = null;
+}
+// 채널별 peak·평균제곱(선형). 모노 스트림이면 R 이 무음으로 나오므로 L 을 복사한다.
+function levelRead() {
+  if (!lv.src) return null;
+  const pk = [0, 0], ms = [0, 0], b = lv.buf;
+  for (let ch = 0; ch < 2; ch++) {
+    lv.an[ch].getFloatTimeDomainData(b);
+    let m = 0, q = 0;
+    for (let i = 0; i < b.length; i++) { const v = b[i], a = v < 0 ? -v : v; if (a > m) m = a; q += v * v; }
+    pk[ch] = m; ms[ch] = q / b.length;
+  }
+  if (pk[1] === 0 && pk[0] > 0) { pk[1] = pk[0]; ms[1] = ms[0]; }
+  return { pk, ms };
 }
 function play(khz, force) {
   unlockAudio();
   keepAlive(true);
   hideBanner();
   if (!force && S.want && S.selKhz === khz && S.pc) return;
-  if (khz !== S.selKhz) S.rfHist = [];   // 수신 품질 기록은 주파수별
+  if (khz !== S.selKhz) { S.rfHist = []; meterReset(); }   // 수신 품질 기록·최대 레벨은 주파수별
   teardown();
   S.selKhz = khz; S.want = true; S.retry = 0;
   renderHead(); renderStations();
@@ -341,6 +387,7 @@ $("optKa").onchange = e => {
 // 화면이 다시 켜졌을 때 끊겨 있으면 바로 재연결
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || !S.want) return;
+  if (lv.ctx && lv.ctx.state !== "running") lv.ctx.resume().catch(() => {});
   const st = S.pc && S.pc.connectionState;
   if (!S.pc || st === "failed" || st === "disconnected" || st === "closed") { S.retry = 0; lost("연결 끊김"); }
 });
@@ -351,6 +398,7 @@ function teardown() {
   if (S.session) { fetch(S.session, { method: "DELETE" }).catch(() => {}); S.session = null; }
   if (S.pc) { S.pc.onconnectionstatechange = null; S.pc.ontrack = null; S.pc.close(); S.pc = null; }
   audio.srcObject = null;
+  levelDetach();
 }
 
 function waitIce(pc, ms) {
@@ -371,6 +419,7 @@ async function connect() {
   pc.addTransceiver("audio", { direction: "recvonly" });
   pc.ontrack = ev => {
     audio.srcObject = ev.streams[0] || new MediaStream([ev.track]);
+    levelAttach(audio.srcObject);
     const p = audio.play();
     if (p) p.catch(() => setStatus("err", "화면을 한 번 눌러 재생하세요"));
   };
@@ -434,36 +483,118 @@ function mediaSession() {
   navigator.mediaSession.setActionHandler("stop", stop);
 }
 
-/* ---------------- 스테레오 레벨미터 ---------------- */
-const meter = { cv: $("meter"), disp: [-90, -90], hold: [-90, -90], holdAt: [0, 0], last: performance.now() };
-const DB_MIN = -60;
-function dbToX(db) { return Math.max(0, Math.min(1, (db - DB_MIN) / -DB_MIN)); }
+/* ---------------- 스테레오 레벨미터 (디지털 피크 미터 스타일) ----------------
+   - 막대: 밝은 부분 = RMS(300 ms 평균), 흐린 부분 = 피크 (순간 상승, 초당 12 dB 하강 — IEC 60268-18 디지털 PPM 근사)
+   - 피크 홀드 막대 2초, 오른쪽 숫자 = 최대 피크(dBFS), 0 dBFS 근처에 닿으면 CLIP. 미터를 누르면 초기화.
+   - 눈금은 위쪽이 넓은 비선형 dBFS 눈금 (방송 기준 레벨 -18 dBFS 근처를 자세히) */
+const meter = {
+  cv: $("meter"), last: performance.now(),
+  pk: [-120, -120], ms: [0, 0], hold: [-120, -120], holdAt: [0, 0], max: [-Infinity, -Infinity], clip: [false, false],
+};
+const DB_MIN = -60, CLIP_DB = -0.1;
+const SCALE = [[-60, 0], [-40, .15], [-30, .28], [-20, .45], [-10, .68], [0, 1]];
+const TICKS = [0, -3, -6, -9, -12, -18, -24, -30, -40, -50, -60];
+function dbToX(db) {
+  if (db <= DB_MIN) return 0;
+  if (db >= 0) return 1;
+  for (let i = 1; i < SCALE.length; i++) {
+    const [d1, x1] = SCALE[i];
+    if (db <= d1) { const [d0, x0] = SCALE[i - 1]; return x0 + (x1 - x0) * (db - d0) / (d1 - d0); }
+  }
+  return 1;
+}
+const toDb = v => 20 * Math.log10(Math.max(v, 1e-6));
+function meterReset() { meter.max = [-Infinity, -Infinity]; meter.clip = [false, false]; }
+meter.cv.addEventListener("click", meterReset);
+// 장비 느낌을 위해 테마와 무관하게 항상 어두운 패널
+const MC = {
+  bezel: "#0b0d10", edge: "#2a3038", label: "#8b939e", tick: "#5c6570", text: "#c9d1d9",
+  zone: [[-18, [55, 210, 90]], [-6, [245, 196, 50]], [1, [245, 62, 62]]],   // ~-18 녹색, ~-6 황색, 그 위 적색
+  hold: "#ffffff", clip: "#f03e3e", ref: "#f2c037",
+};
+const rgb = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+function zoneColor(db) { for (const [lim, c] of MC.zone) if (db <= lim) return c; return MC.zone[2][1]; }
+function rrect(g, x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
+
 function drawMeter(now) {
   const cv = meter.cv, dpr = devicePixelRatio || 1;
-  const w = cv.clientWidth, h = cv.clientHeight;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-  const dt = (now - meter.last) / 1000; meter.last = now;
-  const live = S.want && S.pc && S.pc.connectionState === "connected" && now - S.level.at < 500 && S.level.khz === S.selKhz;
-  const segN = 40, labelW = 14, gap = 2, rowH = (h - 6) / 2;
-  const segW = (w - labelW - gap * (segN - 1)) / segN;
-  const colors = [css("--m-green"), css("--m-yellow"), css("--m-red"), css("--m-off"), css("--muted")];
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const dt = Math.min(0.2, (now - meter.last) / 1000); meter.last = now;
+  const live = S.want && S.pc && S.pc.connectionState === "connected";
+  const r = live ? levelRead() : null;
+
+  // 탄도(ballistics)
   for (let ch = 0; ch < 2; ch++) {
-    const target = live ? S.level.peak[ch] : -90;
-    // 빠른 상승, 느린 하강(초당 24 dB)
-    meter.disp[ch] = target > meter.disp[ch] ? target : Math.max(target, meter.disp[ch] - 24 * dt);
-    if (meter.disp[ch] >= meter.hold[ch] || now - meter.holdAt[ch] > 1500) { meter.hold[ch] = meter.disp[ch]; meter.holdAt[ch] = now; }
-    const y = ch * (rowH + 6);
-    g.fillStyle = colors[4]; g.font = "600 11px system-ui"; g.textBaseline = "middle";
-    g.fillText(ch ? "R" : "L", 0, y + rowH / 2);
-    const lit = dbToX(meter.disp[ch]) * segN, holdSeg = Math.ceil(dbToX(meter.hold[ch]) * segN) - 1;
-    for (let i = 0; i < segN; i++) {
-      const db = DB_MIN + (i + 1) * (-DB_MIN / segN);
-      const on = i < lit || (i === holdSeg && meter.hold[ch] > DB_MIN);
-      g.fillStyle = on ? (db > -6 ? colors[2] : db > -18 ? colors[1] : colors[0]) : colors[3];
-      g.fillRect(labelW + i * (segW + gap), y, segW, rowH);
+    const p = r ? toDb(r.pk[ch]) : -120;
+    meter.pk[ch] = p > meter.pk[ch] ? p : Math.max(p, meter.pk[ch] - 12 * dt);
+    const a = 1 - Math.exp(-dt / 0.3);
+    meter.ms[ch] += ((r ? r.ms[ch] : 0) - meter.ms[ch]) * a;
+    if (meter.pk[ch] >= meter.hold[ch]) { meter.hold[ch] = meter.pk[ch]; meter.holdAt[ch] = now; }
+    else if (now - meter.holdAt[ch] > 2000) meter.hold[ch] = Math.max(meter.pk[ch], meter.hold[ch] - 20 * dt);
+    if (r) { if (p > meter.max[ch]) meter.max[ch] = p; if (p >= CLIP_DB) meter.clip[ch] = true; }
+  }
+
+  // 배치
+  const pad = 8, labW = 14, roW = 46, barH = 13, scaleH = 22;
+  const x0 = pad + labW, x1 = W - pad - roW - 6, bw = x1 - x0;
+  const yL = pad, yS = yL + barH, yR = yS + scaleH;
+  g.fillStyle = MC.bezel; rrect(g, 0.5, 0.5, W - 1, H - 1, 8); g.fill();
+  g.strokeStyle = MC.edge; g.lineWidth = 1; g.stroke();
+
+  // 눈금 (L/R 막대 사이)
+  g.font = "600 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  g.textAlign = "center"; g.textBaseline = "middle";
+  let lastX = -1e9;
+  for (const d of TICKS) {
+    const x = Math.round(x0 + dbToX(d) * bw) + 0.5;
+    g.strokeStyle = d === -18 ? MC.ref : MC.tick;
+    g.beginPath(); g.moveTo(x, yS + 1); g.lineTo(x, yS + 4); g.moveTo(x, yS + scaleH - 4); g.lineTo(x, yS + scaleH - 1); g.stroke();
+    if ((Math.abs(x - lastX) >= 18 && d !== -50) || d === 0) {
+      g.fillStyle = d === -18 ? MC.ref : MC.label;
+      g.fillText(String(d), Math.min(x, x1 - 5), yS + scaleH / 2);
+      lastX = x;
     }
   }
+  for (let d = -59; d < 0; d++) {   // 작은 눈금: -20 위로 1 dB, 그 아래는 5 dB
+    if (TICKS.includes(d) || (d < -20 && d % 5)) continue;
+    const x = Math.round(x0 + dbToX(d) * bw) + 0.5;
+    g.strokeStyle = MC.edge; g.beginPath(); g.moveTo(x, yS + 1); g.lineTo(x, yS + 3); g.moveTo(x, yS + scaleH - 3); g.lineTo(x, yS + scaleH - 1); g.stroke();
+  }
+
+  // 막대 (LED 세그먼트)
+  const segW = 3, gap = 1, segN = Math.floor((bw + gap) / (segW + gap));
+  const segX = i => x0 + i * (segW + gap);
+  const xToDb = fx => { // 역변환 (세그먼트 색상용)
+    for (let i = 1; i < SCALE.length; i++) { const [d0, a] = SCALE[i - 1], [d1, b] = SCALE[i]; if (fx <= b) return d0 + (d1 - d0) * (fx - a) / (b - a); }
+    return 0;
+  };
+  for (let ch = 0; ch < 2; ch++) {
+    const y = ch ? yR : yL;
+    g.fillStyle = MC.label; g.font = "700 11px system-ui"; g.textAlign = "left";
+    g.fillText(ch ? "R" : "L", pad, y + barH / 2 + 0.5);
+    const pkX = dbToX(meter.pk[ch]), rmsX = dbToX(toDb(Math.sqrt(meter.ms[ch]))), holdX = dbToX(meter.hold[ch]);
+    const holdSeg = meter.hold[ch] > DB_MIN ? Math.min(segN - 1, Math.floor(holdX * segN)) : -1;
+    for (let i = 0; i < segN; i++) {
+      const fx = (i + 0.5) / segN, c = zoneColor(xToDb(fx));
+      const alpha = i === holdSeg ? 1 : fx <= rmsX ? 1 : fx <= pkX ? 0.55 : 0.09;
+      g.fillStyle = i === holdSeg ? (c === MC.zone[0][1] ? MC.hold : rgb(c, 1)) : rgb(c, alpha);
+      g.fillRect(segX(i), y, segW, barH);
+    }
+    // 최대 피크 숫자 / CLIP
+    const rx = W - pad - roW, clip = meter.clip[ch];
+    g.fillStyle = clip ? MC.clip : "#14181d"; rrect(g, rx, y - 1, roW, barH + 2, 3); g.fill();
+    g.strokeStyle = clip ? MC.clip : MC.edge; g.stroke();
+    g.fillStyle = clip ? "#fff" : MC.text; g.textAlign = "center";
+    g.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    const mx = meter.max[ch];
+    g.fillText(clip ? "CLIP" : isFinite(mx) && mx > -100 ? (mx >= -0.05 ? "0.0" : mx.toFixed(1)) : "−∞", rx + roW / 2, y + barH / 2 + 0.5);
+  }
+  // 오른쪽 가운데: 단위 / 모드
+  g.fillStyle = MC.label; g.textAlign = "center"; g.font = "600 8.5px system-ui";
+  g.fillText("dBFS", W - pad - roW / 2, yS + scaleH / 2 - 4);
+  g.fillText("PK·RMS", W - pad - roW / 2, yS + scaleH / 2 + 5);
   requestAnimationFrame(drawMeter);
 }
 requestAnimationFrame(drawMeter);
@@ -623,7 +754,6 @@ function startEvents() {
   };
   es.addEventListener("rf", e => onRf(JSON.parse(e.data)));
   es.addEventListener("nics", e => renderNics(JSON.parse(e.data)));
-  es.addEventListener("level", e => { const d = JSON.parse(e.data); d.at = performance.now(); S.level = d; });
   es.addEventListener("tuner", e => {
     const prev = S.tuner.path;
     S.tuner = JSON.parse(e.data);
