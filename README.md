@@ -4,8 +4,11 @@ RTL-SDR 동글 하나로 만드는 개인 인터넷 FM 라디오. 모바일 웹�
 
 - 청취자가 있을 때만 rtl-sdr 를 잡고(mediamtx `runOnDemand`), 없으면 5초 뒤 동글을 완전히 해제
 - 스테레오 레벨미터, 수신 품질(MPX SNR), 모노 강제, 화면 꺼짐 재생 유지(Android)
-- 서버 CPU / RAM / NIC 그래프 (백엔드가 최근 5분 보관, 1분/5분 보기)
+- 서버 CPU / RAM / NIC 그래프와 NIC별 IPv4 (백엔드가 최근 5분 보관, 1분/5분 보기)
+  - 서버 상태 패널을 접으면 그 화면에는 상태 데이터를 보내지 않음 (`/api/events?sys=0`)
 - 수도권 FM 기본 목록, 방송국 추가/삭제
+
+<img src="myradio_screenshot.png" alt="myradio 모바일 화면: 93.9 MHz 스테레오 재생, L/R 레벨미터, 수신 품질 25.8 dB, 방송국 목록, 서버 상태 그래프" width="360">
 
 ## 구조
 
