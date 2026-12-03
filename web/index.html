@@ -524,6 +524,99 @@ function recMime() {
     if (!MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(m)) return { m, ext };
   return { m: "", ext: "webm" };
 }
+/* MediaRecorder(Chrome) WebM 보정: 길이를 모르는 Segment/Cluster 를 크기 있는 형태로 다시 쓰고
+   Info 에 Duration, 끝에 Cues(클러스터 위치 색인), 앞에 SeekHead 를 넣는다 → 플레이어에서 길이 표시·탐색 가능.
+   오디오 데이터(SimpleBlock)는 바이트 그대로 옮긴다. */
+function webmFix(d) {
+  const ID = { EBML: 0x1A45DFA3, Segment: 0x18538067, SeekHead: 0x114D9B74, Info: 0x1549A966, Tracks: 0x1654AE6B,
+    Cluster: 0x1F43B675, Cues: 0x1C53BB6B, Void: 0xEC, Timecode: 0xE7, SimpleBlock: 0xA3, BlockGroup: 0xA0, Block: 0xA1,
+    TimecodeScale: 0x2AD7B1, Duration: 0x4489 };
+  const LEVEL1 = new Set([ID.SeekHead, ID.Info, ID.Tracks, ID.Cluster, ID.Cues, 0x1254C367, 0x1941A469, 0x1043A770]);
+  const vlen = b => { let l = 1, m = 0x80; while (l <= 8 && !(b & m)) { m >>= 1; l++; } if (l > 8) throw new Error("bad vint"); return l; };
+  function head(p) {  // → { id, size(null=unknown), data(시작), end }
+    if (p >= d.length) return null;
+    const il = vlen(d[p]); let id = 0;
+    for (let i = 0; i < il; i++) id = id * 256 + d[p + i];
+    const q = p + il, sl = vlen(d[q]); let size = d[q] & (0xFF >> sl), allOnes = size === (0xFF >> sl);
+    for (let i = 1; i < sl; i++) { size = size * 256 + d[q + i]; if (d[q + i] !== 0xFF) allOnes = false; }
+    const data = q + sl;
+    return { id, size: allOnes ? null : size, data, end: allOnes ? null : data + size };
+  }
+  const uintAt = (a, b) => { let v = 0; for (let i = a; i < b; i++) v = v * 256 + d[i]; return v; };
+  // 쓰기 도우미
+  const idB = id => { const o = []; while (id > 0) { o.unshift(id % 256); id = Math.floor(id / 256); } return o; };
+  const sizeB = n => { const o = [0x01]; for (let i = 6; i >= 0; i--) o.push(Math.floor(n / 2 ** (8 * i)) % 256); return o; };   // 8바이트 고정
+  const uintB = (n, w) => { const o = []; do { o.unshift(n % 256); n = Math.floor(n / 256); } while (n > 0); while (w && o.length < w) o.unshift(0); return o; };
+  const el = (id, body) => [...idB(id), ...sizeB(body.length), ...body];
+  const elU = (id, n, w) => el(id, uintB(n, w));
+  const elF = (id, f) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, f); return el(id, [...b]); };
+  const cat = parts => { let n = 0; for (const x of parts) n += x.length; const o = new Uint8Array(n); let p = 0; for (const x of parts) { o.set(x, p); p += x.length; } return o; };
+
+  const eh = head(0); if (!eh || eh.id !== ID.EBML) throw new Error("not webm");
+  const ebml = d.subarray(0, eh.end);
+  const seg = head(eh.end); if (!seg || seg.id !== ID.Segment) throw new Error("no segment");
+  const segEnd = seg.end === null ? d.length : Math.min(seg.end, d.length);
+  let info = null, tracks = null, scale = 1e6, maxT = 0, step = 0, track = 1, gotTrack = false;
+  const clusters = [];   // { tc, body: Uint8Array }
+  let p = seg.data;
+  while (p < segEnd) {
+    const h = head(p); if (!h) break;
+    if (h.id === ID.Cluster) {
+      const end = h.end === null ? segEnd : Math.min(h.end, segEnd);
+      let q = h.data, tc = 0, last = q;
+      while (q < end) {
+        const c = head(q);
+        if (!c || c.end === null || c.end > end || LEVEL1.has(c.id)) break;   // 크기 없는 클러스터의 끝 / 잘린 꼬리
+        if (c.id === ID.Timecode) tc = uintAt(c.data, c.end);
+        else if (c.id === ID.SimpleBlock || c.id === ID.BlockGroup) {
+          let b = c.data;
+          if (c.id === ID.BlockGroup) { const bh = head(c.data); b = bh && bh.id === ID.Block ? bh.data : -1; }
+          if (b >= 0) {
+            const tl = vlen(d[b]);
+            if (!gotTrack) { track = d[b] & (0xFF >> tl); for (let i = 1; i < tl; i++) track = track * 256 + d[b + i]; gotTrack = true; }
+            const rel = new DataView(d.buffer, d.byteOffset + b + tl, 2).getInt16(0);
+            const t = tc + rel; if (t > maxT) { step = t - maxT; maxT = t; }
+          }
+        }
+        q = last = c.end;
+      }
+      clusters.push({ tc, body: d.subarray(h.data, last) });
+      p = last;
+      if (h.end !== null) p = Math.max(p, Math.min(h.end, segEnd));
+      if (last === h.data) break;   // 진행 못 함 → 중단
+      continue;
+    }
+    if (h.end === null || h.end > segEnd) break;
+    if (h.id === ID.Info) {
+      const kids = []; let q = h.data;
+      while (q < h.end) { const c = head(q); if (c.id === ID.TimecodeScale) scale = uintAt(c.data, c.end); if (c.id !== ID.Duration) kids.push(d.subarray(q, c.end)); q = c.end; }
+      info = kids;
+    } else if (h.id === ID.Tracks) tracks = d.subarray(p, h.end);
+    p = h.end;   // SeekHead·Cues·Void 등은 버리고 새로 만든다
+  }
+  if (!info || !tracks || !clusters.length) throw new Error("incomplete webm");
+  const durTicks = maxT + (step > 0 && step <= 120e6 / scale ? step : 20e6 / scale);   // 마지막 프레임 길이(앞 간격)까지
+  const infoEl = new Uint8Array(el(ID.Info, [...cat(info), ...elF(ID.Duration, durTicks)]));
+  const clusterEls = clusters.map(c => cat([new Uint8Array([...idB(ID.Cluster), ...sizeB(c.body.length)]), c.body]));
+  // SeekHead 는 위치를 8바이트 고정폭으로 써서 크기가 위치값과 무관하게 한다
+  const seekHead = pos => new Uint8Array(el(ID.SeekHead, [
+    ...el(0x4DBB, [...el(0x53AB, idB(ID.Info)), ...elU(0x53AC, pos.info, 8)]),
+    ...el(0x4DBB, [...el(0x53AB, idB(ID.Tracks)), ...elU(0x53AC, pos.tracks, 8)]),
+    ...el(0x4DBB, [...el(0x53AB, idB(ID.Cues)), ...elU(0x53AC, pos.cues, 8)]),
+  ]));
+  const shLen = seekHead({ info: 0, tracks: 0, cues: 0 }).length;
+  const pos = { info: shLen, tracks: shLen + infoEl.length };
+  let cp = pos.tracks + tracks.length;
+  const cuePts = [];
+  clusterEls.forEach((c, i) => {
+    cuePts.push(...el(0xBB, [...elU(0xB3, clusters[i].tc), ...el(0xB7, [...elU(0xF7, track), ...elU(0xF1, cp)])]));
+    cp += c.length;
+  });
+  pos.cues = cp;
+  const cues = new Uint8Array(el(ID.Cues, cuePts));
+  const body = cat([seekHead(pos), infoEl, tracks, ...clusterEls, cues]);
+  return cat([ebml, new Uint8Array([...idB(ID.Segment), ...sizeB(body.length)]), body]);
+}
 const pad2 = n => String(n).padStart(2, "0");
 function fmtDur(ms) { const t = Math.floor(ms / 1000); return `${Math.floor(t / 3600)}:${pad2(Math.floor(t / 60) % 60)}:${pad2(t % 60)}`; }
 function fmtSize(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB"; }
@@ -543,11 +636,15 @@ function recStart() {
   catch (err) { $("recInfo").textContent = "녹음 시작 실패: " + err.message; return; }
   const job = { chunks: [], bytes: 0, khz: S.selKhz, start: Date.now(), ext: mt.ext, type: mr.mimeType || mt.m || "audio/webm" };
   mr.ondataavailable = e => { if (e.data && e.data.size) { job.chunks.push(e.data); job.bytes += e.data.size; if (rec.mr === mr) rec.bytes = job.bytes; } };
-  mr.onstop = () => {
+  mr.onstop = async () => {
     if (!job.bytes) return;
-    const blob = new Blob(job.chunks, { type: job.type.split(";")[0] });
-    recs.unshift({ name: recName(job.khz, job.start, job.ext), url: URL.createObjectURL(blob), size: blob.size, dur: Date.now() - job.start, saved: false });
+    const type = job.type.split(";")[0];
+    let blob = new Blob(job.chunks, { type });
     job.chunks = [];
+    if (job.ext === "webm") {   // Chrome WebM 에는 길이·탐색 정보가 없다 → 채워 넣는다 (실패하면 원본 그대로)
+      try { blob = new Blob([webmFix(new Uint8Array(await blob.arrayBuffer()))], { type }); } catch (err) { console.warn("webmFix", err); }
+    }
+    recs.unshift({ name: recName(job.khz, job.start, job.ext), url: URL.createObjectURL(blob), size: blob.size, dur: Date.now() - job.start, saved: false });
     renderRecs();
   };
   mr.start(1000);
