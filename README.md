@@ -1,0 +1,54 @@
+# myradio
+
+RTL-SDR 동글 하나로 만드는 개인 인터넷 FM 라디오. 모바일 웹에서 WebRTC 로 스테레오 청취.
+
+- 청취자가 있을 때만 rtl-sdr 를 잡고(mediamtx `runOnDemand`), 없으면 5초 뒤 동글을 완전히 해제
+- 스테레오 레벨미터, 수신 품질(MPX SNR), 모노 강제, 화면 꺼짐 재생 유지(Android)
+- 서버 CPU / RAM / NIC 그래프 (백엔드가 최근 5분 보관, 1분/5분 보기)
+- 수도권 FM 기본 목록, 방송국 추가/삭제
+
+## 구조
+
+```
+브라우저 ──WebRTC(WHEP :8889)──▶ mediamtx ── 경로 fm_<kHz>[m] 요청 시 run_radio.sh 실행
+  run_radio.sh: rtl-sdr → ngsoftfm(288 kS/s, 스테레오 복조) → levelmeter.py → ffmpeg(Opus) → RTSP → mediamtx
+                              └ stderr → sfmstat.py (수신 품질)
+  levelmeter.py / sfmstat.py ──UDP :9101──▶ server.py(:8080) ──SSE──▶ 브라우저
+```
+
+| 파일 | 역할 |
+|---|---|
+| `mediamtx.yml` | mediamtx 설정. `fm_107700` = 107.7 MHz 스테레오, `fm_107700m` = 강제 모노 |
+| `run_radio.sh` | 수신 파이프라인. 동글이 하나라 다른 경로가 요청되면 튜너를 넘겨줌 |
+| `levelmeter.py` | 오디오를 그대로 통과시키며 L/R peak·RMS 를 20 Hz 로 전송 |
+| `sfmstat.py` | ngsoftfm 통계에서 MPX SNR·파일럿을 2 Hz 로 전송, 이벤트 줄만 로그 |
+| `server.py` | 백엔드(표준 라이브러리만): 웹, 방송국 API, SSE, 시스템 지표 |
+| `web/index.html` | 모바일 프런트엔드 |
+| `patches/ngsoftfm-myradio.patch` | ngsoftfm: RTL-SDR 전용 빌드 + MPX 잡음 측정(`mpxsnr`) |
+| `systemd/` | 서비스 파일 |
+
+## 설치 (Ubuntu)
+
+```sh
+sudo apt install -y rtl-sdr librtlsdr-dev libusb-1.0-0-dev ffmpeg cmake make g++ \
+                    libasound2-dev libboost-dev python3-numpy
+# DVB 드라이버가 동글을 잡지 않게
+printf 'blacklist dvb_usb_rtl28xxu\nblacklist rtl2832\nblacklist rtl2830\n' | sudo tee /etc/modprobe.d/blacklist-rtl.conf
+
+cd ~/myradio
+# mediamtx
+mkdir -p mediamtx && curl -sL https://github.com/bluenviron/mediamtx/releases/download/v1.22.0/mediamtx_v1.22.0_linux_amd64.tar.gz | tar xz -C mediamtx
+# ngsoftfm (패치 적용)
+git clone https://github.com/f4exb/ngsoftfm.git softfm-src
+(cd softfm-src && git apply ../patches/ngsoftfm-myradio.patch && mkdir -p build && cd build \
+  && cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && make -j2)
+mkdir -p bin && cp softfm-src/build/softfm bin/ngsoftfm
+
+# 서비스 (경로와 사용자 sendust 는 환경에 맞게 수정)
+sudo cp systemd/myradio-*.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now myradio-mediamtx myradio-web
+```
+
+접속: `http://<서버>:8080` — 포트 8080(웹), 8889/tcp(WHEP), 8189/udp(WebRTC). 인증이 없으니 LAN/Tailscale 안에서만 사용.
+
+`run_radio.sh` 환경변수: `RADIO_GAIN`(기본 auto), `RADIO_SRATE`(288000), `RADIO_BITRATE`(128k), `RADIO_BITRATE_MONO`(64k).

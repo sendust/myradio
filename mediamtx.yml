@@ -1,0 +1,51 @@
+# myradio — mediamtx 설정 (나머지 키는 mediamtx 기본값)
+logLevel: info
+logDestinations: [stdout]
+
+# 인증: 누구나 재생(read) 가능, 송출(publish)과 API는 로컬에서만 허용
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: read
+  - user: any
+    pass:
+    ips: ['127.0.0.1', '::1']
+    permissions:
+      - action: publish
+      - action: api
+
+api: true
+apiAddress: 127.0.0.1:9997
+metrics: false
+pprof: false
+playback: false
+
+# RTSP는 내부 송출(ffmpeg → mediamtx)에만 사용
+rtsp: true
+rtspTransports: [tcp]
+rtspAddress: 127.0.0.1:8554
+rtmp: false
+hls: false
+srt: false
+moq: false
+
+# 웹 청취자는 WebRTC(WHEP)로 접속
+webrtc: true
+webrtcAddress: :8889
+webrtcAllowOrigins: ['*']
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: ''
+webrtcIPsFromInterfaces: true
+webrtcAdditionalHosts: []
+
+paths:
+  # fm_<kHz>[m]  예: fm_107700 = 107.7 MHz 스테레오, fm_107700m = 강제 모노
+  # 청취자가 있을 때만 run_radio.sh 가 rtl-sdr 를 잡고, 없으면 5초 뒤 종료 → 동글 해제
+  "~^fm_(\\d{5,6})(m?)$":
+    runOnDemand: ./run_radio.sh $G1 $MTX_PATH $G2
+    runOnDemandRestart: false
+    runOnDemandStartTimeout: 20s
+    runOnDemandCloseAfter: 5s

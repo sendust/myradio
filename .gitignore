@@ -1,0 +1,10 @@
+# 실행 중 생성되는 파일
+run/
+__pycache__/
+*.pyc
+# 사용자가 편집한 방송국 목록 (기본값은 stations.default.json)
+stations.json
+# 외부 바이너리/소스 (README 참고해 설치)
+mediamtx/
+bin/
+softfm-src/

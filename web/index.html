@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1216">
+<title>My Radio</title>
+<style>
+:root {
+  --bg: #f4f5f7; --panel: #ffffff; --ink: #15181d; --muted: #6a717c; --line: #e3e6ea;
+  --accent: #e8590c; --accent-ink: #ffffff; --ok: #2b8a3e; --warn: #e8590c;
+  --m-green: #37b24d; --m-yellow: #f2c037; --m-red: #f03e3e; --m-off: #e6e8eb;
+  --c-cpu: #1c7ed6; --c-mem: #ae3ec9; --c-rx: #0ca678; --c-tx: #f08c00; --c-rf: #2f9e44; --grid: #eceef1;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1216; --panel: #181c22; --ink: #e9ecef; --muted: #8b939e; --line: #262c34;
+    --accent: #ff7a2e; --accent-ink: #14110f; --m-off: #262c34; --grid: #232830;
+    --c-cpu: #4dabf7; --c-mem: #da77f2; --c-rx: #38d9a9; --c-tx: #ffa94d; --c-rf: #69db7c;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1216; --panel: #181c22; --ink: #e9ecef; --muted: #8b939e; --line: #262c34;
+  --accent: #ff7a2e; --accent-ink: #14110f; --m-off: #262c34; --grid: #232830;
+  --c-cpu: #4dabf7; --c-mem: #da77f2; --c-rx: #38d9a9; --c-tx: #ffa94d; --c-rf: #69db7c;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.45 system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  -webkit-tap-highlight-color: transparent; }
+main { max-width: 560px; margin: 0 auto; padding: 12px 16px calc(32px + env(safe-area-inset-bottom)); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-top: 12px; }
+h2 { font-size: 13px; font-weight: 600; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.tiny { font-size: 12px; color: var(--muted); }
+
+/* 상단 플레이어 */
+.player { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; }
+.freq { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1; }
+.freq small { font-size: 16px; font-weight: 600; color: var(--muted); margin-left: 4px; }
+.sname { font-weight: 600; margin-top: 6px; min-height: 1.4em; }
+.status { font-size: 13px; color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.status[data-s="play"] .dot { background: var(--ok); }
+.status[data-s="busy"] .dot { background: var(--warn); animation: blink 1s infinite; }
+.status[data-s="err"] .dot { background: var(--m-red); }
+@keyframes blink { 50% { opacity: .25; } }
+.playbtn { width: 64px; height: 64px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center; }
+.playbtn svg { width: 26px; height: 26px; }
+.playbtn:disabled { opacity: .4; }
+
+.meter { margin-top: 14px; }
+.meter canvas { width: 100%; height: 46px; display: block; }
+.scale { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: 2px;
+  font-variant-numeric: tabular-nums; padding-left: 14px; }
+
+.rf { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.rf .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; flex: none; }
+.rf .bars i { width: 4px; border-radius: 1px; background: var(--m-off); }
+.rf .bars i:nth-child(1) { height: 20%; } .rf .bars i:nth-child(2) { height: 40%; } .rf .bars i:nth-child(3) { height: 60%; }
+.rf .bars i:nth-child(4) { height: 80%; } .rf .bars i:nth-child(5) { height: 100%; }
+.rf .bars i.on { background: var(--rf-c, var(--m-green)); }
+.rf b { color: var(--ink); font-variant-numeric: tabular-nums; font-size: 15px; }
+.rf .sub { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+.opts { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; }
+.sw { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; user-select: none; }
+.sw input { appearance: none; -webkit-appearance: none; width: 34px; height: 20px; border-radius: 99px; background: var(--m-off);
+  border: 0; padding: 0; position: relative; margin: 0; flex: none; cursor: pointer; transition: background .15s; }
+.sw input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s; }
+.sw input:checked { background: var(--accent); }
+.sw input:checked::after { transform: translateX(14px); }
+.sw input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 화면 꺼짐 재생 유지용 영상: 보이되 사실상 안 보이게 (완전히 숨기면 브라우저가 멈출 수 있음) */
+#ka { position: fixed; right: 0; bottom: 0; width: 2px; height: 2px; opacity: .01; pointer-events: none; }
+.banner { display: none; margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 14px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+.banner.show { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.banner button { border: 0; background: var(--accent); color: var(--accent-ink); border-radius: 8px; padding: 6px 10px; font-weight: 600; flex: none; }
+
+/* 방송국 목록 */
+.stations { list-style: none; margin: 0; padding: 0; }
+.stations li { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); }
+.stations li:first-child { border-top: 0; }
+.st { flex: 1; display: flex; align-items: center; gap: 12px; border: 0; background: none; padding: 11px 2px; text-align: left; min-width: 0; }
+.st .mhz { width: 58px; flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
+.st .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st .tag { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: var(--m-off); color: var(--muted); flex: none; }
+li.mine .st .mhz, li.mine .st .nm { color: var(--accent); }
+li.mine .st .tag { background: var(--accent); color: var(--accent-ink); }
+.del { display: none; border: 0; background: none; color: var(--m-red); padding: 8px; font-size: 20px; line-height: 1; }
+.editing .del { display: block; }
+.linkbtn { border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 600; padding: 2px 0; }
+.addrow { display: none; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.editing + .addrow, .addrow.show { display: flex; }
+input { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; min-width: 0; }
+input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 0; }
+.addrow input[name=name] { flex: 2 1 140px; }
+.addrow input[name=mhz] { flex: 1 1 90px; }
+.btn { border: 1px solid var(--line); background: var(--bg); border-radius: 9px; padding: 9px 14px; font-weight: 600; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.manual { display: flex; gap: 8px; }
+.manual input { flex: 1; }
+
+/* 시스템 그래프 */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: none; padding: 3px 10px; font-size: 12px; color: var(--muted); }
+.seg button.on { background: var(--ink); color: var(--panel); }
+.chart { margin-top: 10px; }
+.chart .hd { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; }
+.chart .hd b { font-variant-numeric: tabular-nums; }
+.chart canvas { width: 100%; height: 84px; display: block; margin-top: 4px; }
+.legend { display: inline-flex; gap: 10px; font-size: 12px; color: var(--muted); }
+.legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <section class="panel">
+    <div class="player">
+      <div>
+        <div class="freq" id="freq">--.-<small>MHz</small></div>
+        <div class="sname" id="sname">방송국을 선택하세요</div>
+        <div class="status" id="status" data-s="idle"><span class="dot"></span><span id="stext">정지</span></div>
+      </div>
+      <button class="playbtn" id="playbtn" aria-label="재생" disabled>
+        <svg id="icoPlay" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>
+        <svg id="icoStop" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+      </button>
+    </div>
+    <div class="meter">
+      <canvas id="meter"></canvas>
+      <div class="scale"><span>-60</span><span>-48</span><span>-36</span><span>-24</span><span>-18</span><span>-12</span><span>-6</span><span>0 dB</span></div>
+    </div>
+    <div class="rf" id="rf" title="수신 품질: 복조된 MPX 의 빈 대역(72~98 kHz) 잡음이 최대 편이보다 몇 dB 낮은지. 높을수록 깨끗합니다.">
+      <span class="bars" id="rfBars"><i></i><i></i><i></i><i></i><i></i></span>
+      <span>수신 품질 <b id="rfVal">–</b> <span id="rfTxt"></span></span>
+      <span class="sub" id="rfSub"></span>
+    </div>
+    <div class="opts">
+      <label class="sw"><input type="checkbox" id="optMono">모노 강제 <span class="tiny">(약한 신호 잡음 감소)</span></label>
+      <label class="sw"><input type="checkbox" id="optKa">화면 꺼져도 재생 유지</label>
+    </div>
+    <div class="banner" id="banner"><span id="bannerText"></span><button id="bannerBtn">따라가기</button></div>
+  </section>
+
+  <section class="panel">
+    <h2><span>방송국</span><button class="linkbtn" id="editBtn">편집</button></h2>
+    <ul class="stations" id="stations"></ul>
+    <form class="addrow" id="addForm" autocomplete="off">
+      <input name="name" placeholder="이름 (예: 우리동네 FM)" maxlength="40">
+      <input name="mhz" placeholder="MHz" inputmode="decimal" required>
+      <button class="btn primary" type="submit">추가</button>
+      <button class="btn" type="button" id="resetBtn">기본값</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2><span>직접 튜닝</span></h2>
+    <form class="manual" id="manualForm" autocomplete="off">
+      <input name="mhz" placeholder="주파수 MHz (76.0 ~ 108.0)" inputmode="decimal" required>
+      <button class="btn primary" type="submit">듣기</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2><span>서버 상태</span>
+      <span class="seg" id="win"><button data-w="60" class="on">1분</button><button data-w="300">5분</button></span></h2>
+    <div class="chart"><div class="hd"><span>수신 품질 <span class="tiny">MPX SNR · 이 화면을 연 뒤부터</span></span><b id="vRf">-</b></div><canvas id="cRf"></canvas></div>
+    <div class="chart"><div class="hd"><span>CPU</span><b id="vCpu">-</b></div><canvas id="cCpu"></canvas></div>
+    <div class="chart"><div class="hd"><span>RAM</span><b id="vMem">-</b></div><canvas id="cMem"></canvas></div>
+    <div class="chart"><div class="hd"><span>NIC <span class="tiny" id="iface"></span>
+      <span class="legend"><span><i style="background:var(--c-rx)"></i>수신</span><span><i style="background:var(--c-tx)"></i>송신</span></span></span>
+      <b id="vNet">-</b></div><canvas id="cNet"></canvas></div>
+    <p class="tiny" id="tunerInfo" style="margin:10px 0 0"></p>
+  </section>
+  <audio id="audio" autoplay playsinline></audio>
+  <video id="ka" src="/keepalive.mp4" loop playsinline preload="none" aria-hidden="true"></video>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const WHEP_BASE = `${location.protocol}//${location.hostname}:8889`;
+const fmtMHz = khz => (khz / 1000).toFixed(1);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+const S = {
+  stations: [], tuner: { khz: null, listeners: 0, ready: false },
+  selKhz: null,       // 화면에 선택된 주파수
+  want: false,        // 사용자가 재생을 원하는 상태
+  pc: null, session: null, retry: 0, retryTimer: null,
+  level: { peak: [-90, -90], rms: [-90, -90], at: 0 },
+  hist: [], win: 60, editing: false,
+  mono: false,        // 모노 강제 (서버에서 스테레오 복조를 끔)
+  ka: false,          // 화면 꺼져도 재생 유지 (무음 영상 루프)
+  rf: null, rfAt: 0,  // 최근 수신 품질
+  rfHist: [],         // [{t, snr}] 서버 시각 기준
+  clockOff: 0,        // 서버 시각 - 이 기기 시각 (초)
+};
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("myradio." + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
+  set(k, v) { try { localStorage.setItem("myradio." + k, JSON.stringify(v)); } catch (_) {} },
+};
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
+S.mono = store.get("mono", false);
+S.ka = store.get("ka", IS_ANDROID);
+const myPath = () => `fm_${S.selKhz}${S.mono ? "m" : ""}`;
+const modeName = mono => mono ? " 모노" : "";
+
+/* ---------------- 상태 표시 ---------------- */
+function setStatus(kind, text) { $("status").dataset.s = kind; $("stext").textContent = text; }
+function playStatus() {
+  if (S.want && S.pc && S.pc.connectionState === "connected")
+    setStatus("play", S.mono ? "재생 중 · 모노 (강제)"
+      : S.tuner.path === myPath() && S.tuner.stereo ? "재생 중 · 스테레오" : "재생 중 · 모노 (스테레오 신호 약함)");
+}
+function stationName(khz) { const s = S.stations.find(s => s.khz === khz); return s ? s.name : "직접 튜닝"; }
+function renderHead() {
+  if (S.selKhz) {
+    $("freq").innerHTML = `${fmtMHz(S.selKhz)}<small>MHz</small>`;
+    $("sname").textContent = stationName(S.selKhz);
+  }
+  $("playbtn").disabled = !S.selKhz;
+  $("icoPlay").style.display = S.want ? "none" : "";
+  $("icoStop").style.display = S.want ? "" : "none";
+  $("playbtn").setAttribute("aria-label", S.want ? "정지" : "재생");
+}
+
+/* ---------------- 방송국 목록 ---------------- */
+function renderStations() {
+  const ul = $("stations");
+  ul.classList.toggle("editing", S.editing);
+  ul.innerHTML = "";
+  for (const s of S.stations) {
+    const li = document.createElement("li");
+    if (S.want && s.khz === S.selKhz) li.className = "mine";
+    const onAir = S.tuner.khz === s.khz;
+    li.innerHTML = `<button class="st"><span class="mhz">${fmtMHz(s.khz)}</span><span class="nm"></span>
+      ${onAir ? `<span class="tag">${S.want && s.khz === S.selKhz ? "재생 중" : "튜너"}${modeName(S.tuner.mono)} · ${S.tuner.listeners}명</span>` : ""}</button>
+      <button class="del" aria-label="삭제">&times;</button>`;
+    li.querySelector(".nm").textContent = s.name;
+    li.querySelector(".st").onclick = () => play(s.khz);
+    li.querySelector(".del").onclick = async () => {
+      if (!confirm(`${s.name} (${fmtMHz(s.khz)} MHz)를 삭제할까요?`)) return;
+      await fetch(`/api/stations/${s.khz}`, { method: "DELETE" });
+    };
+    ul.appendChild(li);
+  }
+  $("editBtn").textContent = S.editing ? "완료" : "편집";
+}
+$("editBtn").onclick = () => { S.editing = !S.editing; renderStations(); };
+$("addForm").onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target;
+  const r = await fetch("/api/stations", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: f.name.value, mhz: parseFloat(f.mhz.value) }) });
+  if (!r.ok) { alert((await r.json()).error || "추가 실패"); return; }
+  f.reset();
+};
+$("resetBtn").onclick = async () => {
+  if (confirm("방송국 목록을 기본값(수도권 FM)으로 되돌릴까요?")) await fetch("/api/stations/reset", { method: "POST" });
+};
+$("manualForm").onsubmit = e => {
+  e.preventDefault();
+  const mhz = parseFloat(e.target.mhz.value);
+  if (!(mhz >= 76 && mhz <= 108)) { alert("76.0 ~ 108.0 MHz 사이로 입력하세요"); return; }
+  play(Math.round(mhz * 100) * 10);
+};
+
+/* ---------------- WebRTC(WHEP) 재생 ---------------- */
+const audio = $("audio");
+function unlockAudio() { // iOS: 사용자 터치 안에서 한 번 play() 해 두어야 이후 자동 재생 가능
+  try { audio.muted = false; const p = audio.play(); if (p) p.catch(() => {}); } catch (_) {}
+}
+function play(khz, force) {
+  unlockAudio();
+  keepAlive(true);
+  hideBanner();
+  if (!force && S.want && S.selKhz === khz && S.pc) return;
+  if (khz !== S.selKhz) S.rfHist = [];   // 수신 품질 기록은 주파수별
+  teardown();
+  S.selKhz = khz; S.want = true; S.retry = 0;
+  renderHead(); renderStations();
+  connect();
+}
+function stop() {
+  S.want = false; teardown(); keepAlive(false);
+  setStatus("idle", "정지"); renderHead(); renderStations();
+}
+
+/* ---------------- 옵션: 모노 강제 / 화면 꺼짐 재생 유지 ---------------- */
+const ka = $("ka");
+// Android Chrome 은 화면이 꺼지면 WebRTC 만 재생 중인 탭을 멈추기도 한다.
+// 일반 미디어(무음 오디오 트랙이 있는 작은 영상)를 같이 루프 재생해 '미디어 재생 중' 상태로 유지한다.
+function keepAlive(on) {
+  if (on && S.ka) {
+    ka.volume = 1; ka.muted = false;   // 음소거하면 '재생 중'으로 인정되지 않는다 (내용은 무음)
+    const p = ka.play(); if (p) p.catch(() => {});
+  } else {
+    ka.pause();
+  }
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = on ? "playing" : "paused";
+}
+$("optMono").checked = S.mono;
+$("optKa").checked = S.ka;
+$("optMono").onchange = e => {
+  S.mono = e.target.checked; store.set("mono", S.mono);
+  if (S.want && S.selKhz) play(S.selKhz, true); else playStatus();
+};
+$("optKa").onchange = e => {
+  S.ka = e.target.checked; store.set("ka", S.ka);
+  if (S.want) keepAlive(true); else keepAlive(false);
+};
+// 화면이 다시 켜졌을 때 끊겨 있으면 바로 재연결
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !S.want) return;
+  const st = S.pc && S.pc.connectionState;
+  if (!S.pc || st === "failed" || st === "disconnected" || st === "closed") { S.retry = 0; lost("연결 끊김"); }
+});
+$("playbtn").onclick = () => S.want ? stop() : play(S.selKhz);
+
+function teardown() {
+  clearTimeout(S.retryTimer);
+  if (S.session) { fetch(S.session, { method: "DELETE" }).catch(() => {}); S.session = null; }
+  if (S.pc) { S.pc.onconnectionstatechange = null; S.pc.ontrack = null; S.pc.close(); S.pc = null; }
+  audio.srcObject = null;
+}
+
+function waitIce(pc, ms) {
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise(res => {
+    const t = setTimeout(res, ms);
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") { clearTimeout(t); res(); }
+    });
+  });
+}
+
+async function connect() {
+  const path = myPath();
+  setStatus("busy", S.tuner.path && S.tuner.path !== path ? "튜너 전환 중…" : "튜닝 중…");
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  S.pc = pc;
+  pc.addTransceiver("audio", { direction: "recvonly" });
+  pc.ontrack = ev => {
+    audio.srcObject = ev.streams[0] || new MediaStream([ev.track]);
+    const p = audio.play();
+    if (p) p.catch(() => setStatus("err", "화면을 한 번 눌러 재생하세요"));
+  };
+  pc.onconnectionstatechange = () => {
+    if (S.pc !== pc) return;
+    const st = pc.connectionState;
+    if (st === "connected") { S.retry = 0; playStatus(); mediaSession(); }
+    else if (st === "failed" || st === "disconnected" || st === "closed") lost("연결 끊김");
+  };
+  try {
+    const offer = await pc.createOffer();
+    // 브라우저가 Opus 를 스테레오로 디코드하도록 요청
+    offer.sdp = offer.sdp.replace(/(a=fmtp:\d+ [^\r\n]*minptime=\d+[^\r\n]*)/g,
+      m => /stereo=1/.test(m) ? m : m + ";stereo=1;sprop-stereo=1");
+    await pc.setLocalDescription(offer);
+    await waitIce(pc, 1500);
+    const res = await fetch(`${WHEP_BASE}/${path}/whep`, {
+      method: "POST", headers: { "Content-Type": "application/sdp" }, body: pc.localDescription.sdp });
+    if (S.pc !== pc) return;
+    if (!res.ok) throw new Error(`서버 응답 ${res.status}`);
+    const loc = res.headers.get("Location");
+    if (loc) S.session = new URL(loc, `${WHEP_BASE}/${path}/whep`).href;
+    await pc.setRemoteDescription({ type: "answer", sdp: await res.text() });
+  } catch (err) {
+    if (S.pc === pc) lost(err.message || "연결 실패");
+  }
+}
+
+// 끊겼을 때: 다른 사용자가 튜너를 가져갔으면 멈추고 알림, 아니면 재연결
+function lost(reason) {
+  if (!S.want) return;
+  teardown();
+  setStatus("busy", "재연결 대기…");
+  S.retryTimer = setTimeout(() => {
+    if (!S.want) return;
+    if (S.tuner.path && S.tuner.path !== myPath()) { tunerTaken(S.tuner); return; }
+    if (++S.retry > 5) { S.want = false; setStatus("err", `${reason} — 다시 눌러 재생`); renderHead(); renderStations(); return; }
+    connect();
+  }, 2500);
+}
+function tunerTaken(t) {
+  S.want = false; teardown(); keepAlive(false); renderHead(); renderStations();
+  setStatus("idle", "정지됨");
+  showBanner(`다른 청취자가 튜너를 ${fmtMHz(t.khz)} MHz${modeName(t.mono)} (${stationName(t.khz)})로 바꿨습니다.`, t);
+}
+function showBanner(text, t) {
+  $("bannerText").textContent = text; $("banner").classList.add("show");
+  $("bannerBtn").onclick = () => {   // 따라가기: 주파수와 모노 설정을 그대로 맞춘다
+    S.mono = !!t.mono; $("optMono").checked = S.mono; store.set("mono", S.mono);
+    play(t.khz, true);
+  };
+}
+function hideBanner() { $("banner").classList.remove("show"); }
+
+function mediaSession() {
+  if (!("mediaSession" in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: stationName(S.selKhz), artist: `${fmtMHz(S.selKhz)} MHz${modeName(S.mono)}`, album: "My Radio" });
+  navigator.mediaSession.playbackState = "playing";
+  navigator.mediaSession.setActionHandler("play", () => { if (!S.want && S.selKhz) play(S.selKhz); });
+  navigator.mediaSession.setActionHandler("pause", stop);
+  navigator.mediaSession.setActionHandler("stop", stop);
+}
+
+/* ---------------- 스테레오 레벨미터 ---------------- */
+const meter = { cv: $("meter"), disp: [-90, -90], hold: [-90, -90], holdAt: [0, 0], last: performance.now() };
+const DB_MIN = -60;
+function dbToX(db) { return Math.max(0, Math.min(1, (db - DB_MIN) / -DB_MIN)); }
+function drawMeter(now) {
+  const cv = meter.cv, dpr = devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const dt = (now - meter.last) / 1000; meter.last = now;
+  const live = S.want && S.pc && S.pc.connectionState === "connected" && now - S.level.at < 500 && S.level.khz === S.selKhz;
+  const segN = 40, labelW = 14, gap = 2, rowH = (h - 6) / 2;
+  const segW = (w - labelW - gap * (segN - 1)) / segN;
+  const colors = [css("--m-green"), css("--m-yellow"), css("--m-red"), css("--m-off"), css("--muted")];
+  for (let ch = 0; ch < 2; ch++) {
+    const target = live ? S.level.peak[ch] : -90;
+    // 빠른 상승, 느린 하강(초당 24 dB)
+    meter.disp[ch] = target > meter.disp[ch] ? target : Math.max(target, meter.disp[ch] - 24 * dt);
+    if (meter.disp[ch] >= meter.hold[ch] || now - meter.holdAt[ch] > 1500) { meter.hold[ch] = meter.disp[ch]; meter.holdAt[ch] = now; }
+    const y = ch * (rowH + 6);
+    g.fillStyle = colors[4]; g.font = "600 11px system-ui"; g.textBaseline = "middle";
+    g.fillText(ch ? "R" : "L", 0, y + rowH / 2);
+    const lit = dbToX(meter.disp[ch]) * segN, holdSeg = Math.ceil(dbToX(meter.hold[ch]) * segN) - 1;
+    for (let i = 0; i < segN; i++) {
+      const db = DB_MIN + (i + 1) * (-DB_MIN / segN);
+      const on = i < lit || (i === holdSeg && meter.hold[ch] > DB_MIN);
+      g.fillStyle = on ? (db > -6 ? colors[2] : db > -18 ? colors[1] : colors[0]) : colors[3];
+      g.fillRect(labelW + i * (segW + gap), y, segW, rowH);
+    }
+  }
+  requestAnimationFrame(drawMeter);
+}
+requestAnimationFrame(drawMeter);
+
+/* ---------------- 시스템 그래프 ---------------- */
+function fmtBps(b) {
+  if (b >= 1e6) return (b / 1e6).toFixed(b >= 1e7 ? 0 : 1) + " Mbps";
+  if (b >= 1e3) return (b / 1e3).toFixed(0) + " kbps";
+  return b + " bps";
+}
+function drawChart(cv, series, opts) {
+  const dpr = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const data = opts.data || S.hist;
+  const now = S.hist.length ? S.hist[S.hist.length - 1].t : Date.now() / 1000;
+  const t0 = now - S.win, padR = 44, pw = w - padR, ph = h - 14;
+  let max = opts.max;
+  if (!max) { max = 1; for (const s of series) for (const p of data) if (p.t >= t0) max = Math.max(max, s.get(p)); max *= 1.15; }
+  // 격자 + y축 눈금
+  g.strokeStyle = css("--grid"); g.fillStyle = css("--muted"); g.lineWidth = 1; g.font = "10px system-ui"; g.textBaseline = "middle";
+  for (let i = 0; i <= 2; i++) {
+    const y = Math.round(ph - (ph * i) / 2) + .5;
+    g.beginPath(); g.moveTo(0, y); g.lineTo(pw, y); g.stroke();
+    g.fillText(opts.fmt(max * i / 2), pw + 6, Math.min(Math.max(y, 6), ph));
+  }
+  g.textBaseline = "alphabetic";
+  g.fillText(S.win === 60 ? "-60s" : "-5m", 0, h - 1);
+  g.fillText("now", pw - 18, h - 1);
+  for (const s of series) {
+    g.strokeStyle = s.color; g.lineWidth = 1.6; g.lineJoin = "round"; g.beginPath();
+    let started = false, prevT = null;
+    for (const p of data) {
+      if (p.t < t0) continue;
+      const x = ((p.t - t0) / S.win) * pw, y = ph - Math.min(1, s.get(p) / max) * ph;
+      if (!started || (prevT && p.t - prevT > 3)) g.moveTo(x, y); else g.lineTo(x, y);
+      started = true; prevT = p.t;
+    }
+    g.stroke();
+    if (s.fill && started) {
+      g.lineTo(pw, ph); g.lineTo(Math.max(0, ((data.find(p => p.t >= t0).t - t0) / S.win) * pw), ph); g.closePath();
+      g.globalAlpha = .12; g.fillStyle = s.color; g.fill(); g.globalAlpha = 1;
+    }
+  }
+}
+function renderCharts() {
+  const last = S.hist[S.hist.length - 1];
+  if (last) {
+    $("vCpu").textContent = `${last.cpu.toFixed(0)}%`;
+    $("vMem").textContent = `${last.mem.toFixed(0)}% · ${last.memUsed} / ${last.memTotal} MB`;
+    $("vNet").textContent = `↓${fmtBps(last.rx)}  ↑${fmtBps(last.tx)}`;
+    $("iface").textContent = last.iface;
+  }
+  const lr = S.rfHist[S.rfHist.length - 1];
+  $("vRf").textContent = lr ? `${lr.snr.toFixed(1)} dB` : "-";
+  drawChart($("cRf"), [{ get: p => Math.max(0, p.snr), color: css("--c-rf"), fill: true }],
+    { data: S.rfHist, max: 40, fmt: v => v.toFixed(0) + "dB" });
+  drawChart($("cCpu"), [{ get: p => p.cpu, color: css("--c-cpu"), fill: true }], { max: 100, fmt: v => v.toFixed(0) + "%" });
+  drawChart($("cMem"), [{ get: p => p.mem, color: css("--c-mem"), fill: true }], { max: 100, fmt: v => v.toFixed(0) + "%" });
+  drawChart($("cNet"), [{ get: p => p.rx, color: css("--c-rx") }, { get: p => p.tx, color: css("--c-tx") }],
+    { fmt: v => v >= 1e6 ? (v / 1e6).toFixed(1) + "M" : v >= 1e3 ? (v / 1e3).toFixed(0) + "k" : v.toFixed(0) });
+}
+$("win").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  S.win = +b.dataset.w;
+  for (const x of $("win").children) x.classList.toggle("on", x === b);
+  renderCharts();
+};
+addEventListener("resize", renderCharts);
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", renderCharts);
+
+/* ---------------- SSE ---------------- */
+/* ---------------- 수신 품질 ---------------- */
+// MPX SNR(dB) 등급. 이 설치에서 잰 값 기준: 빈 주파수 ≈ 4 dB, 가장 강한 방송 ≈ 14 dB (안테나가 약한 상태)
+const RF_GRADES = [
+  { min: 30, bars: 5, txt: "매우 좋음", c: "--m-green" },
+  { min: 20, bars: 4, txt: "좋음", c: "--m-green" },
+  { min: 13, bars: 3, txt: "보통", c: "--m-yellow" },
+  { min: 7, bars: 2, txt: "약함 · 모노 권장", c: "--m-yellow" },
+  { min: -99, bars: 1, txt: "잡음 수준", c: "--m-red" },
+];
+function renderRf() {
+  const r = S.rf, fresh = r && performance.now() - S.rfAt < 2500 && r.khz === S.selKhz;
+  const bars = $("rfBars").children;
+  if (!fresh) {
+    for (const b of bars) b.classList.remove("on");
+    $("rfVal").textContent = "–"; $("rfTxt").textContent = ""; $("rfSub").textContent = S.want ? "" : "재생하면 표시";
+    return;
+  }
+  const g = RF_GRADES.find(g => r.snr >= g.min);
+  $("rf").style.setProperty("--rf-c", css(g.c));
+  [...bars].forEach((b, i) => b.classList.toggle("on", i < g.bars));
+  $("rfVal").textContent = `${r.snr.toFixed(1)} dB`;
+  $("rfTxt").textContent = `· ${g.txt}`;
+  $("rfSub").textContent = S.tuner.mono ? "모노 복조" : `파일럿 ${r.stereo ? Math.abs(r.pilot).toFixed(3) : "없음"}`;
+}
+function renderTunerInfo() {
+  const t = S.tuner;
+  $("tunerInfo").textContent = t.khz
+    ? `튜너: ${fmtMHz(t.khz)} MHz${modeName(t.mono)} (${stationName(t.khz)}) · 청취자 ${t.listeners}명${t.ready ? "" : " · 시작 중"}`
+    : "튜너: 쉬는 중 (rtl-sdr 해제됨)";
+}
+function startEvents() {
+  const es = new EventSource("/api/events");
+  es.addEventListener("hello", e => {
+    const d = JSON.parse(e.data);
+    S.hist = d.history; S.stations = d.stations; S.tuner = d.tuner;
+    if (S.hist.length) S.clockOff = S.hist[S.hist.length - 1].t - Date.now() / 1000;
+    if (!S.selKhz && S.tuner.khz) S.selKhz = S.tuner.khz;
+    onRf(d.rf);
+    renderHead(); renderStations(); renderCharts(); renderTunerInfo();
+  });
+  es.addEventListener("sys", e => {
+    const d = JSON.parse(e.data);
+    S.hist.push(d);
+    if (S.hist.length > 300) S.hist.splice(0, S.hist.length - 300);
+    S.clockOff = d.t - Date.now() / 1000;
+    renderCharts(); renderRf();   // 1초마다: 오래된 수신 품질 값은 '–' 로
+  });
+  const onRf = r => {
+    if (!r) return;
+    S.rf = r; S.rfAt = performance.now();
+    const t = Date.now() / 1000 + S.clockOff;
+    if (r.khz === S.selKhz) S.rfHist.push({ t, snr: r.snr });
+    while (S.rfHist.length && S.rfHist[0].t < t - 300) S.rfHist.shift();
+    renderRf();
+  };
+  es.addEventListener("rf", e => onRf(JSON.parse(e.data)));
+  es.addEventListener("level", e => { const d = JSON.parse(e.data); d.at = performance.now(); S.level = d; });
+  es.addEventListener("tuner", e => {
+    const prev = S.tuner.path;
+    S.tuner = JSON.parse(e.data);
+    // 내가 듣던 경로를 다른 청취자가 다른 주파수/모드로 바꿨으면 멈추고 알림 (서로 뺏기 방지)
+    if (S.want && S.tuner.path && S.tuner.path !== myPath() && prev === myPath()) tunerTaken(S.tuner);
+    renderStations(); renderTunerInfo(); playStatus();
+  });
+  es.addEventListener("stations", e => { S.stations = JSON.parse(e.data); renderStations(); renderHead(); });
+}
+startEvents();
+renderHead();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+[Unit]
+Description=myradio - mediamtx (WebRTC, on-demand rtl-sdr FM)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=sendust
+WorkingDirectory=/home/sendust/myradio
+ExecStart=/home/sendust/myradio/mediamtx/mediamtx /home/sendust/myradio/mediamtx.yml
+# 종료 시 run_radio.sh / ngsoftfm / ffmpeg 까지 함께 정리 → 동글 해제
+KillMode=control-group
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

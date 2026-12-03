@@ -1,0 +1,15 @@
+[Unit]
+Description=myradio - web backend (:8080)
+After=network.target myradio-mediamtx.service
+Wants=myradio-mediamtx.service
+
+[Service]
+User=sendust
+WorkingDirectory=/home/sendust/myradio
+ExecStart=/usr/bin/python3 /home/sendust/myradio/server.py
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
