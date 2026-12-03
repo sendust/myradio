@@ -2,18 +2,21 @@
 """myradio 백엔드 — 표준 라이브러리만 사용.
 
   GET  /                       프런트엔드 (web/index.html)
-  GET  /api/events             SSE: hello / sys(1초) / level(20Hz) / tuner / stations
+  GET  /api/events[?sys=0]     SSE: hello / sys(1초) / nics / level(20Hz) / rf / tuner / stations
+                               sys=0 이면 서버 상태(sys, nics)는 보내지 않음
   GET  /api/history            최근 5분 시스템 샘플
   GET  /api/stations           방송국 목록
   POST /api/stations           {"name": "...", "mhz": 107.7}  추가(같은 주파수면 이름 변경)
   DELETE /api/stations/<kHz>   삭제
   POST /api/stations/reset     기본 목록으로 되돌리기
   GET  /api/tuner              현재 튜너 상태
+  GET  /api/nics               lo 를 뺀 NIC 와 IPv4 주소
 """
 import json
 import os
 import queue
 import socket
+import subprocess
 import threading
 import time
 import urllib.request
@@ -34,27 +37,32 @@ os.makedirs(RUN, exist_ok=True)
 
 
 # ---------------------------------------------------------------- SSE hub
+STATUS_EVENTS = frozenset({"sys", "nics"})   # 서버 상태 패널용. 패널을 접은 클라이언트에는 보내지 않는다
+
+
 class Hub:
     def __init__(self):
-        self.clients = set()
+        self.clients = {}          # queue -> 받지 않을 이벤트 이름 집합
         self.lock = threading.Lock()
 
-    def add(self):
+    def add(self, exclude=frozenset()):
         q = queue.Queue(maxsize=256)
         with self.lock:
-            self.clients.add(q)
+            self.clients[q] = exclude
         return q
 
     def remove(self, q):
         with self.lock:
-            self.clients.discard(q)
+            self.clients.pop(q, None)
 
     def publish(self, event, data):
+        with self.lock:
+            targets = [q for q, ex in self.clients.items() if event not in ex]
+        if not targets:
+            return
         payload = data if isinstance(data, str) else json.dumps(data, separators=(",", ":"))
         msg = f"event: {event}\ndata: {payload}\n\n".encode()
-        with self.lock:
-            clients = list(self.clients)
-        for q in clients:
+        for q in targets:
             try:
                 q.put_nowait(msg)
             except queue.Full:
@@ -103,15 +111,57 @@ def read_net(iface):
     return 0, 0
 
 
+def read_nics():
+    """lo 를 뺀 NIC 목록과 IPv4 주소. [{name, state, ipv4: ["a.b.c.d/nn"], default: bool}]"""
+    try:
+        out = subprocess.run(["ip", "-j", "addr", "show"], capture_output=True, timeout=3, check=True).stdout
+        items = json.loads(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    dflt = default_iface()
+    nics = []
+    for it in items:
+        name = it.get("ifname", "")
+        if not name or name == "lo" or "LOOPBACK" in it.get("flags", []):
+            continue
+        ipv4 = [f'{a["local"]}/{a["prefixlen"]}' for a in it.get("addr_info", []) if a.get("family") == "inet"]
+        nics.append({"name": name, "state": it.get("operstate", "UNKNOWN"), "ipv4": ipv4, "default": name == dflt})
+    return nics
+
+
+nics_state = []
+nics_lock = threading.Lock()
+
+
+def nics_loop():
+    """네트워크가 바뀔 수 있으므로 10초마다 다시 읽고, 바뀌면 SSE 로 알린다."""
+    global nics_state
+    while True:
+        cur = read_nics()
+        with nics_lock:
+            changed = cur != nics_state
+            nics_state = cur
+        if changed:
+            hub.publish("nics", cur)
+        time.sleep(10)
+
+
 def metrics_loop():
     iface = default_iface() or "lo"
     idle0, tot0 = read_cpu()
     rx0, tx0 = read_net(iface)
     t0 = time.monotonic()
     next_t = time.time() // 1 + 1
+    tick = 0
     while True:
         time.sleep(max(0.0, next_t - time.time()))
         next_t += 1
+        tick += 1
+        if tick % 10 == 0:                  # 기본 경로 NIC 가 바뀌면 그래프 대상도 바꾼다
+            new_iface = default_iface() or "lo"
+            if new_iface != iface:
+                iface = new_iface
+                rx0, tx0 = read_net(iface)
         idle1, tot1 = read_cpu()
         rx1, tx1 = read_net(iface)
         t1 = time.monotonic()
@@ -259,13 +309,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/keepalive.mp4":
             return self.send_file(os.path.join(WEB, "keepalive.mp4"), "video/mp4", cache=True)
         if path == "/api/events":
-            return self.sse()
+            # ?sys=0 : 서버 상태(sys, nics)를 받지 않음 — 화면에서 서버 상태 패널을 접은 경우
+            query = self.path.split("?", 1)[1] if "?" in self.path else ""
+            want_status = "sys=0" not in query.split("&")
+            return self.sse(want_status)
         if path == "/api/history":
             with hist_lock:
                 return self.send_json(list(history))
         if path == "/api/stations":
             with st_lock:
                 return self.send_json(load_stations())
+        if path == "/api/nics":
+            with nics_lock:
+                return self.send_json(nics_state)
         if path == "/api/tuner":
             with tuner_lock:
                 return self.send_json(tuner_state)
@@ -344,22 +400,29 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body[start:end + 1])
 
-    def sse(self):
+    def sse(self, want_status=True):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
-        q = hub.add()
+        q = hub.add(frozenset() if want_status else STATUS_EVENTS)
         try:
-            with hist_lock:
-                hist = list(history)
+            hist = None
+            if want_status:
+                with hist_lock:
+                    hist = list(history)
             with st_lock:
                 stations = load_stations()
             with tuner_lock:
                 tuner = dict(tuner_state)
             rf = json.loads(last_rf["data"]) if last_rf["data"] and time.time() - last_rf["at"] < 3 else None
-            hello = json.dumps({"history": hist, "stations": stations, "tuner": tuner, "rf": rf,
+            nics = None
+            if want_status:
+                with nics_lock:
+                    nics = list(nics_state)
+            hello = json.dumps({"now": time.time(), "status": want_status,
+                                "history": hist, "stations": stations, "tuner": tuner, "rf": rf, "nics": nics,
                                 "historySec": HISTORY_SEC}, ensure_ascii=False)
             self.wfile.write(f"retry: 3000\nevent: hello\ndata: {hello}\n\n".encode())
             self.wfile.flush()
@@ -377,7 +440,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    for fn in (metrics_loop, level_loop, tuner_loop):
+    global nics_state
+    nics_state = read_nics()
+    for fn in (metrics_loop, level_loop, tuner_loop, nics_loop):
         threading.Thread(target=fn, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True

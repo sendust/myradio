@@ -112,6 +112,22 @@ input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transpare
 .chart .hd { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; }
 .chart .hd b { font-variant-numeric: tabular-nums; }
 .chart canvas { width: 100%; height: 84px; display: block; margin-top: 4px; }
+.fold { display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 4px 0; margin: -4px 0;
+  font: inherit; color: inherit; letter-spacing: inherit; }
+.fold svg { width: 14px; height: 14px; transition: transform .15s; }
+#statusPanel.collapsed .fold svg { transform: rotate(-90deg); }
+#statusPanel.collapsed #statusBody, #statusPanel.collapsed #win { display: none; }
+#statusPanel.collapsed h2 { margin-bottom: 0; }
+#statusPanel.collapsed #tunerInfo { margin-top: 8px !important; }
+.nics { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
+.nics li { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.nics li:first-child { border-top: 0; }
+.nics .nm { font-weight: 600; min-width: 84px; }
+.nics .badge { font-size: 11px; padding: 1px 6px; border-radius: 99px; background: var(--m-off); color: var(--muted); }
+.nics .badge.up { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.nics .ip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; user-select: all; }
+.nics .none { color: var(--muted); }
+.nics .gr { margin-left: auto; font-size: 11px; color: var(--muted); }
 .legend { display: inline-flex; gap: 10px; font-size: 12px; color: var(--muted); }
 .legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
 </style>
@@ -165,15 +181,20 @@ input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transpare
     </form>
   </section>
 
-  <section class="panel">
-    <h2><span>서버 상태</span>
+  <section class="panel" id="statusPanel">
+    <h2><button class="fold" id="statusToggle" aria-expanded="true" aria-controls="statusBody">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+        <span>서버 상태</span><span class="tiny" id="statusNote"></span></button>
       <span class="seg" id="win"><button data-w="60" class="on">1분</button><button data-w="300">5분</button></span></h2>
+    <div id="statusBody">
     <div class="chart"><div class="hd"><span>수신 품질 <span class="tiny">MPX SNR · 이 화면을 연 뒤부터</span></span><b id="vRf">-</b></div><canvas id="cRf"></canvas></div>
     <div class="chart"><div class="hd"><span>CPU</span><b id="vCpu">-</b></div><canvas id="cCpu"></canvas></div>
     <div class="chart"><div class="hd"><span>RAM</span><b id="vMem">-</b></div><canvas id="cMem"></canvas></div>
     <div class="chart"><div class="hd"><span>NIC <span class="tiny" id="iface"></span>
       <span class="legend"><span><i style="background:var(--c-rx)"></i>수신</span><span><i style="background:var(--c-tx)"></i>송신</span></span></span>
       <b id="vNet">-</b></div><canvas id="cNet"></canvas></div>
+    <ul class="nics" id="nics" aria-label="네트워크 인터페이스 IPv4"></ul>
+    </div>
     <p class="tiny" id="tunerInfo" style="margin:10px 0 0"></p>
   </section>
   <audio id="audio" autoplay playsinline></audio>
@@ -199,6 +220,8 @@ const S = {
   rf: null, rfAt: 0,  // 최근 수신 품질
   rfHist: [],         // [{t, snr}] 서버 시각 기준
   clockOff: 0,        // 서버 시각 - 이 기기 시각 (초)
+  es: null,           // EventSource
+  statusOpen: true,   // 서버 상태 패널 펼침 (접으면 서버가 sys/nics 를 보내지 않음)
 };
 const store = {
   get(k, d) { try { const v = localStorage.getItem("myradio." + k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
@@ -207,6 +230,7 @@ const store = {
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 S.mono = store.get("mono", false);
 S.ka = store.get("ka", IS_ANDROID);
+S.statusOpen = store.get("statusOpen", true);
 const myPath = () => `fm_${S.selKhz}${S.mono ? "m" : ""}`;
 const modeName = mono => mono ? " 모노" : "";
 
@@ -508,7 +532,7 @@ $("win").onclick = e => {
   for (const x of $("win").children) x.classList.toggle("on", x === b);
   renderCharts();
 };
-addEventListener("resize", renderCharts);
+addEventListener("resize", () => { if (S.statusOpen) renderCharts(); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", renderCharts);
 
 /* ---------------- SSE ---------------- */
@@ -536,20 +560,50 @@ function renderRf() {
   $("rfTxt").textContent = `· ${g.txt}`;
   $("rfSub").textContent = S.tuner.mono ? "모노 복조" : `파일럿 ${r.stereo ? Math.abs(r.pilot).toFixed(3) : "없음"}`;
 }
+function renderNics(list) {
+  const ul = $("nics");
+  ul.innerHTML = "";
+  for (const n of list || []) {
+    const li = document.createElement("li");
+    const up = n.state === "UP" || (n.state === "UNKNOWN" && n.ipv4.length);   // tailscale 등은 UNKNOWN 으로 보고됨
+    li.innerHTML = `<span class="nm"></span><span class="badge${up ? " up" : ""}"></span><span class="addrs"></span>
+      ${n.default ? '<span class="gr">기본 경로 · 그래프</span>' : ""}`;
+    li.querySelector(".nm").textContent = n.name;
+    li.querySelector(".badge").textContent = up ? "UP" : n.state;
+    const a = li.querySelector(".addrs");
+    if (n.ipv4.length) for (const ip of n.ipv4) { const e = document.createElement("span"); e.className = "ip"; e.textContent = ip + " "; a.appendChild(e); }
+    else { a.className = "none"; a.textContent = "IPv4 없음"; }
+    ul.appendChild(li);
+  }
+}
 function renderTunerInfo() {
   const t = S.tuner;
   $("tunerInfo").textContent = t.khz
     ? `튜너: ${fmtMHz(t.khz)} MHz${modeName(t.mono)} (${stationName(t.khz)}) · 청취자 ${t.listeners}명${t.ready ? "" : " · 시작 중"}`
     : "튜너: 쉬는 중 (rtl-sdr 해제됨)";
 }
+function applyStatusPanel() {
+  $("statusPanel").classList.toggle("collapsed", !S.statusOpen);
+  $("statusToggle").setAttribute("aria-expanded", String(S.statusOpen));
+  $("statusNote").textContent = S.statusOpen ? "" : "· 접힘 (데이터 수신 안 함)";
+}
+$("statusToggle").onclick = () => {
+  S.statusOpen = !S.statusOpen; store.set("statusOpen", S.statusOpen);
+  applyStatusPanel();
+  startEvents();      // sys=0/1 로 다시 연결: 펼치면 서버가 최근 5분 기록을 hello 로 다시 보낸다
+};
 function startEvents() {
-  const es = new EventSource("/api/events");
+  if (S.es) S.es.close();
+  const es = new EventSource(`/api/events?sys=${S.statusOpen ? 1 : 0}`);
+  S.es = es;
   es.addEventListener("hello", e => {
     const d = JSON.parse(e.data);
-    S.hist = d.history; S.stations = d.stations; S.tuner = d.tuner;
-    if (S.hist.length) S.clockOff = S.hist[S.hist.length - 1].t - Date.now() / 1000;
+    S.stations = d.stations; S.tuner = d.tuner;
+    if (d.now) S.clockOff = d.now - Date.now() / 1000;
+    if (d.history) S.hist = d.history;
     if (!S.selKhz && S.tuner.khz) S.selKhz = S.tuner.khz;
     onRf(d.rf);
+    if (d.nics) renderNics(d.nics);
     renderHead(); renderStations(); renderCharts(); renderTunerInfo();
   });
   es.addEventListener("sys", e => {
@@ -557,7 +611,7 @@ function startEvents() {
     S.hist.push(d);
     if (S.hist.length > 300) S.hist.splice(0, S.hist.length - 300);
     S.clockOff = d.t - Date.now() / 1000;
-    renderCharts(); renderRf();   // 1초마다: 오래된 수신 품질 값은 '–' 로
+    renderCharts();
   });
   const onRf = r => {
     if (!r) return;
@@ -568,6 +622,7 @@ function startEvents() {
     renderRf();
   };
   es.addEventListener("rf", e => onRf(JSON.parse(e.data)));
+  es.addEventListener("nics", e => renderNics(JSON.parse(e.data)));
   es.addEventListener("level", e => { const d = JSON.parse(e.data); d.at = performance.now(); S.level = d; });
   es.addEventListener("tuner", e => {
     const prev = S.tuner.path;
@@ -578,7 +633,9 @@ function startEvents() {
   });
   es.addEventListener("stations", e => { S.stations = JSON.parse(e.data); renderStations(); renderHead(); });
 }
+applyStatusPanel();
 startEvents();
+setInterval(renderRf, 1000);   // 오래된 수신 품질 값은 '–' 로 (서버 상태를 접어도 동작)
 renderHead();
 </script>
 </body>
