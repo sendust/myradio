@@ -1,11 +1,16 @@
 #!/bin/bash
-# mediamtx runOnDemand 로 실행됨:  run_radio.sh <kHz> <mtx_path> [m]
+# mediamtx runOnDemand 로 실행됨:  run_radio.sh <kHz> <mtx_path> [flags]
 #   경로 fm_107700 = 스테레오, fm_107700m = 강제 모노(스테레오 복조 끔: 약한 신호에서 잡음 감소)
+#   flags: m = 모노 강제 | b = 스테레오 블렌드 (둘 중 하나), h = 하이 블렌드   예: fm_93900bh
 # rtl-sdr → ngsoftfm(스테레오 복조) → ffmpeg(Opus) → mediamtx   (레벨미터는 브라우저에서 계산)
 set -u
 KHZ="$1"
 MTX_PATH="$2"
-MONO=0; [[ "${3:-}" == "m" ]] && MONO=1
+FLAGS="${3:-}"
+[[ "$FLAGS" =~ ^(m|b)?h?$ ]] || { echo "[run_radio $KHZ] 잘못된 옵션: $FLAGS" >&2; exit 1; }
+MONO=0;   [[ "$FLAGS" == *m* ]] && MONO=1
+SBLEND=0; [[ "$FLAGS" == *b* ]] && SBLEND=1
+HBLEND=0; [[ "$FLAGS" == *h* ]] && HBLEND=1
 DIR="$(cd "$(dirname "$0")" && pwd)"
 RUN="$DIR/run"
 PIDFILE="$RUN/tuner.pid"
@@ -33,7 +38,7 @@ fi
 pkill -TERM -x ngsoftfm 2>/dev/null && sleep 0.5
 
 echo $$ > "$PIDFILE"
-echo "$KHZ $MONO" > "$RUN/current"
+echo "$KHZ ${FLAGS:--}" > "$RUN/current"
 : > "$RUN/softfm.log"
 
 cleanup() {
@@ -56,6 +61,8 @@ if (( MONO )); then
 else
     SFM_OPT=(); CH=2; BITRATE="${RADIO_BITRATE:-128k}"; MODE="스테레오"
 fi
+(( SBLEND )) && { SFM_OPT+=(-B); MODE+=" + 스테레오 블렌드"; }
+(( HBLEND )) && { SFM_OPT+=(-H); MODE+=" + 하이 블렌드"; }
 
 log "시작: $((KHZ/1000)).$(( (KHZ%1000)/100 )) MHz ($MODE) → $MTX_PATH"
 

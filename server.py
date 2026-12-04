@@ -202,21 +202,22 @@ def rf_loop():
 
 
 # ---------------------------------------------------------------- 튜너 상태
-tuner_state = {"khz": None, "mono": False, "path": None, "listeners": 0, "ready": False, "stereo": False}
+tuner_state = {"khz": None, "mono": False, "flags": "", "path": None, "listeners": 0, "ready": False, "stereo": False}
 tuner_lock = threading.Lock()
 
 
 def read_tuner():
-    khz, mono = None, False
+    khz, flags = None, ""
     try:
         pid = int(open(os.path.join(RUN, "tuner.pid")).read().strip())
         os.kill(pid, 0)
         parts = open(os.path.join(RUN, "current")).read().split()
         khz = int(parts[0])
-        mono = len(parts) > 1 and parts[1] == "1"
+        flags = parts[1] if len(parts) > 1 and parts[1] != "-" else ""   # m|b + h (run_radio.sh)
     except (OSError, ValueError, IndexError):
         pass
-    path = f"fm_{khz}{'m' if mono else ''}" if khz else None
+    mono = "m" in flags
+    path = f"fm_{khz}{flags}" if khz else None
     listeners, ready = 0, False
     if khz:
         try:
@@ -237,7 +238,7 @@ def read_tuner():
                         stereo = False
         except OSError:
             pass
-    return {"khz": khz, "mono": mono, "path": path, "listeners": listeners, "ready": ready, "stereo": stereo}
+    return {"khz": khz, "mono": mono, "flags": flags, "path": path, "listeners": listeners, "ready": ready, "stereo": stereo}
 
 
 def tuner_loop():

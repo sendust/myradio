@@ -3,6 +3,8 @@
 RTL-SDR 동글 하나로 만드는 개인 인터넷 FM 라디오. 모바일 웹에서 WebRTC 로 스테레오 청취.
 
 - 청취자가 있을 때만 rtl-sdr 를 잡고(mediamtx `runOnDemand`), 없으면 5초 뒤 동글을 완전히 해제
+- 잡음 줄이기: 스테레오 블렌드(약신호 시 스테레오 폭 자동 축소), 하이 블렌드(약신호 시 고음 자동 축소), 모노 강제 — 화면에서 켜고 끔
+- 한국 FM 규격 디엠퍼시스 75 µs
 - 스테레오 디지털 피크 레벨미터(브라우저에서 계산: dBFS 눈금, RMS/피크, 피크 홀드, CLIP), 수신 품질(MPX SNR), 모노 강제, 화면 꺼짐 재생 유지(Android)
 - 서버 CPU / RAM / NIC 그래프와 NIC별 IPv4 (백엔드가 최근 5분 보관, 1분/5분 보기)
   - 서버 상태 패널을 접으면 그 화면에는 상태 데이터를 보내지 않음 (`/api/events?sys=0`)
@@ -24,12 +26,12 @@ RTL-SDR 동글 하나로 만드는 개인 인터넷 FM 라디오. 모바일 웹�
 
 | 파일 | 역할 |
 |---|---|
-| `mediamtx.yml` | mediamtx 설정. `fm_107700` = 107.7 MHz 스테레오, `fm_107700m` = 강제 모노 |
+| `mediamtx.yml` | mediamtx 설정. 경로 `fm_<kHz>[m\|b][h]`: `fm_107700` = 107.7 MHz 스테레오, `m` = 강제 모노, `b` = 스테레오 블렌드, `h` = 하이 블렌드 (예: `fm_107700bh`) |
 | `run_radio.sh` | 수신 파이프라인. 동글이 하나라 다른 경로가 요청되면 튜너를 넘겨줌 |
 | `sfmstat.py` | ngsoftfm 통계에서 MPX SNR·파일럿을 2 Hz 로 전송, 이벤트 줄만 로그 |
 | `server.py` | 백엔드(표준 라이브러리만): 웹, 방송국 API, SSE, 시스템 지표 |
 | `web/index.html` | 모바일 프런트엔드 |
-| `patches/ngsoftfm-myradio.patch` | ngsoftfm: RTL-SDR 전용 빌드 + MPX 잡음 측정(`mpxsnr`) |
+| `patches/ngsoftfm-myradio.patch` | ngsoftfm: RTL-SDR 전용 빌드, MPX 잡음 측정(`mpxsnr`), 디엠퍼시스 75 µs, 스테레오 블렌드(`-B`: SNR 30→15 dB 에서 스테레오→모노), 하이 블렌드(`-H`: SNR 22→10 dB 에서 16→5 kHz 저역통과) |
 | `systemd/` | 서비스 파일 |
 
 ## 설치 (Ubuntu)

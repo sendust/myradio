@@ -87,6 +87,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sw input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s; }
 .sw input:checked { background: var(--accent); }
+.sw.off { opacity: .45; }
 .sw input:checked::after { transform: translateX(14px); }
 .sw input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 화면 꺼짐 재생 유지용 영상: 보이되 사실상 안 보이게 (완전히 숨기면 브라우저가 멈출 수 있음) */
@@ -172,6 +173,8 @@ input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transpare
     </div>
     <div class="opts">
       <label class="sw"><input type="checkbox" id="optMono">모노 강제 <span class="tiny">(약한 신호 잡음 감소)</span></label>
+      <label class="sw" id="swSblend"><input type="checkbox" id="optSblend">스테레오 블렌드 <span class="tiny">(약신호 시 스테레오 폭 자동 축소)</span></label>
+      <label class="sw"><input type="checkbox" id="optHblend">하이 블렌드 <span class="tiny">(약신호 시 고음 자동 축소)</span></label>
       <label class="sw"><input type="checkbox" id="optKa">화면 꺼져도 재생 유지</label>
     </div>
     <div class="recrow">
@@ -248,10 +251,14 @@ const store = {
 };
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 S.mono = store.get("mono", false);
+S.sblend = store.get("sblend", false);
+S.hblend = store.get("hblend", false);
 S.ka = store.get("ka", IS_ANDROID);
 S.statusOpen = store.get("statusOpen", true);
-const myPath = () => `fm_${S.selKhz}${S.mono ? "m" : ""}`;
-const modeName = mono => mono ? " 모노" : "";
+// 경로 옵션: m = 모노 강제 | b = 스테레오 블렌드 (모노면 블렌드 의미 없음), h = 하이 블렌드
+const myFlags = () => `${S.mono ? "m" : S.sblend ? "b" : ""}${S.hblend ? "h" : ""}`;
+const myPath = () => `fm_${S.selKhz}${myFlags()}`;
+const modeName = (flags = "") => (flags.includes("m") ? " 모노" : "") + (flags.includes("b") ? " · 블렌드" : "") + (flags.includes("h") ? " · 하이블렌드" : "");
 
 /* ---------------- 상태 표시 ---------------- */
 function setStatus(kind, text) { $("status").dataset.s = kind; $("stext").textContent = text; }
@@ -282,7 +289,7 @@ function renderStations() {
     if (S.want && s.khz === S.selKhz) li.className = "mine";
     const onAir = S.tuner.khz === s.khz;
     li.innerHTML = `<button class="st"><span class="mhz">${fmtMHz(s.khz)}</span><span class="nm"></span>
-      ${onAir ? `<span class="tag">${S.want && s.khz === S.selKhz ? "재생 중" : "튜너"}${modeName(S.tuner.mono)} · ${S.tuner.listeners}명</span>` : ""}</button>
+      ${onAir ? `<span class="tag">${S.want && s.khz === S.selKhz ? "재생 중" : "튜너"}${modeName(S.tuner.flags)} · ${S.tuner.listeners}명</span>` : ""}</button>
       <button class="del" aria-label="삭제">&times;</button>`;
     li.querySelector(".nm").textContent = s.name;
     li.querySelector(".st").onclick = () => play(s.khz);
@@ -404,10 +411,17 @@ function keepAlive(on) {
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = on ? "playing" : "paused";
 }
 $("optMono").checked = S.mono;
+$("optSblend").checked = S.sblend;
+$("optHblend").checked = S.hblend;
+function syncOpts() { $("swSblend").classList.toggle("off", S.mono); $("optSblend").disabled = S.mono; }
+syncOpts();
+function optChanged() { syncOpts(); if (S.want && S.selKhz) play(S.selKhz, true); else playStatus(); }
+$("optSblend").onchange = e => { S.sblend = e.target.checked; store.set("sblend", S.sblend); optChanged(); };
+$("optHblend").onchange = e => { S.hblend = e.target.checked; store.set("hblend", S.hblend); optChanged(); };
 $("optKa").checked = S.ka;
 $("optMono").onchange = e => {
   S.mono = e.target.checked; store.set("mono", S.mono);
-  if (S.want && S.selKhz) play(S.selKhz, true); else playStatus();
+  optChanged();
 };
 $("optKa").onchange = e => {
   S.ka = e.target.checked; store.set("ka", S.ka);
@@ -493,12 +507,15 @@ function tunerTaken(t) {
   recStop();
   S.want = false; teardown(); keepAlive(false); renderHead(); renderStations();
   setStatus("idle", "정지됨");
-  showBanner(`다른 청취자가 튜너를 ${fmtMHz(t.khz)} MHz${modeName(t.mono)} (${stationName(t.khz)})로 바꿨습니다.`, t);
+  showBanner(`다른 청취자가 튜너를 ${fmtMHz(t.khz)} MHz${modeName(t.flags)} (${stationName(t.khz)})로 바꿨습니다.`, t);
 }
 function showBanner(text, t) {
   $("bannerText").textContent = text; $("banner").classList.add("show");
   $("bannerBtn").onclick = () => {   // 따라가기: 주파수와 모노 설정을 그대로 맞춘다
-    S.mono = !!t.mono; $("optMono").checked = S.mono; store.set("mono", S.mono);
+    const f = t.flags || (t.mono ? "m" : "");   // 따라가기: 상대 설정(모노/블렌드)을 그대로
+    S.mono = f.includes("m"); S.sblend = f.includes("b") || (S.mono && S.sblend); S.hblend = f.includes("h");
+    $("optMono").checked = S.mono; $("optSblend").checked = S.sblend; $("optHblend").checked = S.hblend;
+    store.set("mono", S.mono); store.set("sblend", S.sblend); store.set("hblend", S.hblend); syncOpts();
     play(t.khz, true);
   };
 }
@@ -506,7 +523,7 @@ function hideBanner() { $("banner").classList.remove("show"); }
 
 function mediaSession() {
   if (!("mediaSession" in navigator)) return;
-  navigator.mediaSession.metadata = new MediaMetadata({ title: stationName(S.selKhz), artist: `${fmtMHz(S.selKhz)} MHz${modeName(S.mono)}`, album: "My Radio" });
+  navigator.mediaSession.metadata = new MediaMetadata({ title: stationName(S.selKhz), artist: `${fmtMHz(S.selKhz)} MHz${modeName(myFlags())}`, album: "My Radio" });
   navigator.mediaSession.playbackState = "playing";
   navigator.mediaSession.setActionHandler("play", () => { if (!S.want && S.selKhz) play(S.selKhz); });
   navigator.mediaSession.setActionHandler("pause", stop);
@@ -895,7 +912,11 @@ function renderRf() {
   [...bars].forEach((b, i) => b.classList.toggle("on", i < g.bars));
   $("rfVal").textContent = `${r.snr.toFixed(1)} dB`;
   $("rfTxt").textContent = `· ${g.txt}`;
-  $("rfSub").textContent = S.tuner.mono ? "모노 복조" : `파일럿 ${r.stereo ? Math.abs(r.pilot).toFixed(3) : "없음"}`;
+  const sub = [S.tuner.mono ? "모노 복조" : `파일럿 ${r.stereo ? Math.abs(r.pilot).toFixed(3) : "없음"}`];
+  const fl = S.tuner.flags || "";
+  if (fl.includes("b") && r.width != null && r.stereo) sub.push(`폭 ${Math.round(r.width * 100)}%`);
+  if (fl.includes("h") && r.hicut) sub.push(r.hicut >= 15500 ? "고음 정상" : `고음 ≤${(r.hicut / 1000).toFixed(1)}k`);
+  $("rfSub").textContent = sub.join(" · ");
 }
 function renderNics(list) {
   const ul = $("nics");
@@ -916,7 +937,7 @@ function renderNics(list) {
 function renderTunerInfo() {
   const t = S.tuner;
   $("tunerInfo").textContent = t.khz
-    ? `튜너: ${fmtMHz(t.khz)} MHz${modeName(t.mono)} (${stationName(t.khz)}) · 청취자 ${t.listeners}명${t.ready ? "" : " · 시작 중"}`
+    ? `튜너: ${fmtMHz(t.khz)} MHz${modeName(t.flags)} (${stationName(t.khz)}) · 청취자 ${t.listeners}명${t.ready ? "" : " · 시작 중"}`
     : "튜너: 쉬는 중 (rtl-sdr 해제됨)";
 }
 function applyStatusPanel() {

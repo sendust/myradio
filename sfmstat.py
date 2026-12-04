@@ -19,6 +19,7 @@ DEST = ("127.0.0.1", 9101)
 EVENT = re.compile(r"stereo|error|fail|tuned for", re.I)
 NUM = r"\s*([-+]?\d+(?:\.\d+)?)"
 RX = {k: re.compile(k + "=" + NUM) for k in ("mpxsnr", "pilot", "ppm", "IF")}
+RX_OPT = {k: re.compile(k + "=" + NUM) for k in ("width", "hicut")}   # 블렌드 상태 (패치된 ngsoftfm)
 
 
 def main():
@@ -27,6 +28,7 @@ def main():
     log = open(LOG, "a", buffering=1)
     acc, n, stereo, last = {"mpxsnr": 0.0, "pilot": 0.0, "ppm": 0.0, "IF": 0.0}, 0, False, time.monotonic()
     buf = b""
+    last_opt = {}
     inp = sys.stdin.buffer.raw if hasattr(sys.stdin.buffer, "raw") else sys.stdin.buffer
     while True:
         chunk = inp.read(4096)
@@ -44,6 +46,10 @@ def main():
                 if all(vals.values()):
                     for k, m in vals.items():
                         acc[k] += float(m.group(1))
+                    for k, rx in RX_OPT.items():
+                        m = rx.search(line)
+                        if m:
+                            last_opt[k] = float(m.group(1))
                     n += 1
             elif EVENT.search(line):
                 log.write(line + "\n")
@@ -58,6 +64,9 @@ def main():
                    "pilot": round(acc["pilot"] / n, 3),
                    "ppm": round(acc["ppm"] / n, 1),
                    "if": round(acc["IF"] / n, 1)}
+            if "width" in last_opt:
+                msg["width"] = round(last_opt["width"], 2)
+                msg["hicut"] = round(last_opt["hicut"])
             try:
                 sock.sendto(json.dumps(msg).encode(), DEST)
             except OSError:
