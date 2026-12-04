@@ -12,7 +12,7 @@ RTL-SDR 동글 하나로 만드는 개인 인터넷 FM 라디오. 모바일 웹�
   - Chrome WebM 은 저장 전에 길이(Duration)·Cues·SeekHead 를 채워 플레이어에서 탐색 가능
 - 수도권 FM 기본 목록, 방송국 추가/삭제
 
-<img src="myradio_screenshot.png" alt="myradio 모바일 화면: 93.9 MHz 스테레오 재생, dBFS 디지털 피크 레벨미터, 수신 품질 25.9 dB, 방송국 목록, 서버 상태 그래프" width="360">
+<img src="myradio_screenshot.png" alt="myradio 모바일 화면: 네잎클로버 재생 버튼, 93.9 MHz 스테레오·하이 블렌드 재생, dBFS 디지털 피크 레벨미터, 수신 품질 24.1 dB, 방송국 목록, 서버 상태 그래프" width="360">
 
 ## 구조
 
