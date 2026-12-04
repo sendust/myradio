@@ -46,9 +46,21 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .status[data-s="busy"] .dot { background: var(--warn); animation: blink 1s infinite; }
 .status[data-s="err"] .dot { background: var(--m-red); }
 @keyframes blink { 50% { opacity: .25; } }
-.playbtn { width: 64px; height: 64px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink);
-  display: grid; place-items: center; }
-.playbtn svg { width: 26px; height: 26px; }
+/* 재생/정지 버튼: 연한 핑크 네잎클로버 */
+.playbtn { position: relative; width: 76px; height: 76px; border: 0; padding: 0; background: none; color: #a61e4d;
+  display: grid; place-items: center; transition: transform .12s; }
+.playbtn:active { transform: scale(.94); }
+.playbtn .clover { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible;
+  filter: drop-shadow(0 2px 3px rgba(166, 30, 77, .25)); }
+.playbtn .clover .leaf { fill: #fcc2d7; stroke: #f783ac; stroke-width: 1.6; }
+.playbtn .clover .core { fill: #f783ac; }
+.playbtn .clover .stem { stroke: #f783ac; stroke-width: 3; stroke-linecap: round; fill: none; }
+.playbtn .ico { position: relative; width: 26px; height: 26px; overflow: visible; }
+.playbtn .ico path, .playbtn .ico rect { stroke: #fff; stroke-width: 2.4; stroke-linejoin: round; paint-order: stroke fill; }
+/* 재생 중에는 클로버가 시계 방향으로 천천히 회전 (아이콘은 고정) */
+.playbtn.playing .clover { animation: clover-spin 6s linear infinite; }
+@keyframes clover-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .playbtn.playing .clover { animation-duration: 30s; } }
 .playbtn:disabled { opacity: .4; }
 
 .meter { margin-top: 14px; }
@@ -159,8 +171,16 @@ input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transpare
         <div class="status" id="status" data-s="idle"><span class="dot"></span><span id="stext">정지</span></div>
       </div>
       <button class="playbtn" id="playbtn" aria-label="재생" disabled>
-        <svg id="icoPlay" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>
-        <svg id="icoStop" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+        <svg class="clover" viewBox="-50 -50 100 100" aria-hidden="true">
+          <path class="stem" d="M9 9 Q 22 28 38 42"/>
+          <path class="leaf" transform="rotate(0)" d="M0 -6 C -4 -10 -16 -17 -16 -30 C -16 -41 -4 -44 0 -35 C 4 -44 16 -41 16 -30 C 16 -17 4 -10 0 -6 Z"/>
+          <path class="leaf" transform="rotate(90)" d="M0 -6 C -4 -10 -16 -17 -16 -30 C -16 -41 -4 -44 0 -35 C 4 -44 16 -41 16 -30 C 16 -17 4 -10 0 -6 Z"/>
+          <path class="leaf" transform="rotate(180)" d="M0 -6 C -4 -10 -16 -17 -16 -30 C -16 -41 -4 -44 0 -35 C 4 -44 16 -41 16 -30 C 16 -17 4 -10 0 -6 Z"/>
+          <path class="leaf" transform="rotate(270)" d="M0 -6 C -4 -10 -16 -17 -16 -30 C -16 -41 -4 -44 0 -35 C 4 -44 16 -41 16 -30 C 16 -17 4 -10 0 -6 Z"/>
+          <circle class="core" r="7"/>
+        </svg>
+        <svg class="ico" id="icoPlay" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>
+        <svg class="ico" id="icoStop" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
       </button>
     </div>
     <div class="meter">
@@ -276,6 +296,7 @@ function renderHead() {
   $("playbtn").disabled = !S.selKhz;
   $("icoPlay").style.display = S.want ? "none" : "";
   $("icoStop").style.display = S.want ? "" : "none";
+  $("playbtn").classList.toggle("playing", !!S.want);
   $("playbtn").setAttribute("aria-label", S.want ? "정지" : "재생");
 }
 
